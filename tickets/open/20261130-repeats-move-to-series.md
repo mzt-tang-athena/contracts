@@ -22,8 +22,8 @@ A repeating task or quest becomes a series note with `makes` and
 - Keep reading `recurrence previous` until the vault holds none.
 - Record the result as a dated amendment to the ADR.
 
-The vault holds 11 repeating task notes today. The migration list
-gets the operator's yes first.
+This ticket owns the schema only. Monkey-tasks ticket
+`20261130-app-repeats-on-series` moves the 11 repeating task notes.
 
 ## Acceptance
 

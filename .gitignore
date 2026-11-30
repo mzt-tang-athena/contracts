@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 dist/
 .vale/styles/write-good/
 .vale/styles/MyRules/

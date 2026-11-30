@@ -17,8 +17,8 @@ nothing. Discovery ticket 0092 in monkey-tasks proposed a third
 marker, an `optional` flag on the task.
 
 Each new role added this way is one more field the code must check.
-A check such as `status != null` already decides what a note is in
-about 20 app files. An `optional` flag would add a second check, and
+About 20 app files read `status`. About 7 of them use it to decide
+whether a note is a deed. An `optional` flag would add a second check, and
 the two would have to agree. The checker already warns when
 two fields disagree.
 
@@ -36,19 +36,22 @@ Every work note names its role in `kind`. Each kind has its own
 schema, built on one shared base. The schemas form one union that
 the `kind` value selects.
 
-| Kind | Date | Status | Notes |
+| Kind | `due` | `status` | Holds |
 |---|---|---|---|
 | `[[tasks]]` | optional | never | owed work |
 | `[[deeds]]` | optional | required | a project with a status |
 | `[[quests]]` | required | never | an event you could join |
 | `[[series]]` | never | never | what repeats or spawns |
 
+Every kind needs `created`, as a task does today. A deed may still
+leave it out, because older deed notes lack it.
+
 - **Series.** A series note holds what its dated notes share.
   `makes` names the kind it spawns, `[[tasks]]` or
   `[[quests]]`. An optional `recurrence` holds its rule.
 - **Evergreen.** An evergreen is a series with no rule. Each time
   the operator plans it on a day, the app writes a dated task.
-- **The link back.** A dated note links to its series with
+- **The link back.** A dated task or quest links to its series with
   `series: "[[<series name>]]"`. Obsidian lists every dated note in
   the series note's backlinks. That list is the history.
 - **Status.** Only a deed carries `status`. A status on any other
@@ -95,16 +98,18 @@ The app reads each note's kind instead of guessing from its fields.
 In monkey-tasks, one table of rules per kind replaces the scattered
 status checks. A new kind costs one schema and one row in that table.
 
-The schema change breaks its consumers, so it ships as a major
-version.
+The schema change breaks its consumers. The package is at `0.6.0`, so
+it ships as `0.7.0`.
 Each consumer, the app and `vault-check`, moves in the same wave.
 
 The move to `Dock/` touches every work note once. It moves files and
-changes no property, because every note already has its kind. The 11
-deed notes with no status are reference notes. The monkey-tasks
-ticket `20261124-deed-vault-tidy` moves them to `Notes/` first. The
-operator approves the list of moves, as monkey-tasks ticket 0094's
-rule asks.
+changes no property, because every note already has its kind. The
+operator approves the list of moves first, as the deed tidy does.
+
+A deed now needs a status. The 11 deed notes with no status are
+reference notes, and they would fail. The monkey-tasks ticket
+`20261124-deed-vault-tidy` moves them to `Notes/`, and it lands
+before phase 1.
 
 Links use the note name, not its folder, so they keep working after
 the move. A name now has to be unique across all work notes. No name
