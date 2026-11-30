@@ -146,6 +146,7 @@ work". A deed keeps `kind: "[[deeds]]"` when the reader parses it,
 and its schema requires a status. A deed now needs a `created` date
 too, so the reader stops accepting a note without one. The app reads
 the kind and stops using the status to spot a deed. Deeds leave `Deeds/` for the shared
-`Dock/` folder. The rest of this record stands: done is a `completed`
-date, `blocked by` is a graph, and the drag `order` holds "do this
-next".
+`Dock/` folder. A deed now needs a `created` date, so the reader no
+longer accepts a missing one, and its fixture changes. The rest of
+this record stands: done is a `completed` date, `blocked by` is a
+graph, and the drag `order` holds "do this next".
