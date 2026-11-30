@@ -19,8 +19,8 @@ marker, an `optional` flag on the task.
 Each new role added this way is one more field the code must check.
 About 13 app files read a note's `status`. About 7 of them use it
 to decide whether a note is a deed. An `optional` flag would add a
-second check, and the two would have to agree. The checker already warns when
-two fields disagree.
+second check, and the two would have to agree. The checker already
+warns when two fields disagree.
 
 Work notes sit in three folders: `Tasks/`, `Deeds/` and
 `Tasks/Lists/`. Every one of the 15 task notes and 72 deed notes
