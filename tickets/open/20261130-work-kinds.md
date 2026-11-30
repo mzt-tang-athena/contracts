@@ -18,6 +18,8 @@ deed schema.
 - Replace `taskFrontmatter` with one union of four schemas on a
   shared base, selected by `kind`: tasks, deeds, quests and series.
   Keep the bare and link forms of `kind`.
+- Every kind needs `created`, deeds included. The deed tidy
+  backfills the 15 deeds that lack it.
 - A deed parses as `[[deeds]]` and needs a `status`. A `status` on
   another kind is an error.
 - A quest needs `due`. A series has no `due`, needs `makes`
@@ -37,7 +39,8 @@ deed schema.
 
 ## Acceptance
 
-- [ ] Each kind passes with its own fields and fails without them.
+- [ ] Each kind passes with its own fields and `created`, and fails
+      without them.
 - [ ] A deed without a status, and a task with one, fail.
 - [ ] A quest without `due`, and a series with `due`, fail.
 - [ ] The live vault sweep passes with no failures.

@@ -23,7 +23,8 @@ A repeating task or quest becomes a series note with `makes` and
 - Record the result as a dated amendment to the ADR.
 
 This ticket owns the schema only. Monkey-tasks ticket
-`20261130-app-repeats-on-series` moves the 11 repeating task notes.
+`20261130-app-repeats-on-series`, from monkey-tasks#212, moves the
+11 repeating task notes.
 
 ## Acceptance
 

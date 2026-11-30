@@ -17,8 +17,8 @@ nothing. Discovery ticket 0092 in monkey-tasks proposed a third
 marker, an `optional` flag on the task.
 
 Each new role added this way is one more field the code must check.
-About 20 app files read `status`. About 7 of them use it to decide
-whether a note is a deed. An `optional` flag would add a second check, and
+About 13 app files read a note's `status`. About 7 of them use it to
+decide whether a note is a deed. An `optional` flag would add a second check, and
 the two would have to agree. The checker already warns when
 two fields disagree.
 
@@ -43,8 +43,8 @@ the `kind` value selects.
 | `[[quests]]` | required | never | an event you could join |
 | `[[series]]` | never | never | what repeats or spawns |
 
-Every kind needs `created`, as a task does today. A deed may still
-leave it out, because older deed notes lack it.
+Every kind needs `created`, as a task does today. Deeds need it too:
+the deed tidy backfills it on the 15 deeds that lack it.
 
 - **Series.** A series note holds what its dated notes share.
   `makes` names the kind it spawns, `[[tasks]]` or
@@ -104,7 +104,8 @@ Each consumer, the app and `vault-check`, moves in the same wave.
 
 The move to `Dock/` touches every work note once. It moves files and
 changes no property, because every note already has its kind. The
-operator approves the list of moves first, as the deed tidy does.
+operator approves the list of moves first, as the deed tidy's rule
+asks.
 
 A deed now needs a status. The 11 deed notes with no status are
 reference notes, and they would fail. The monkey-tasks ticket
