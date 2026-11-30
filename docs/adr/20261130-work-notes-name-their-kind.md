@@ -17,8 +17,8 @@ nothing. Discovery ticket 0092 in monkey-tasks proposed a third
 marker, an `optional` flag on the task.
 
 Each new role added this way is one more field the code must check.
-About 13 app files read a note's `status`. About 7 of them use it to
-decide whether a note is a deed. An `optional` flag would add a second check, and
+About 13 app files read a note's `status`. About 7 of them use it
+to decide whether a note is a deed. An `optional` flag would add a second check, and
 the two would have to agree. The checker already warns when
 two fields disagree.
 

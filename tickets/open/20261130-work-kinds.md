@@ -28,8 +28,9 @@ deed schema.
   note.
 - `VOCABULARY.md`: the folder map names `Dock/` for tasks, deeds,
   quests, series and lists. `Tasks/`, `Deeds/` and `Tasks/Lists/`
-  retire. Rewrite the Task and Deed sections, and add Quest and
-  Series sections.
+  retire. Rewrite the top rules block, where only `kind` is required
+  on a deed, the Task and Deed sections, and add Quest and Series
+  sections.
 - `vault-check` already walks the whole vault and picks a schema by
   `kind`. Point it at the union. It needs no folder rule.
 - `test/vault-sweep.test.ts` checks the union, and walks `Dock/`
