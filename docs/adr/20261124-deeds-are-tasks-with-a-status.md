@@ -138,3 +138,14 @@ The 138 checkboxes stay invisible to the app until one becomes a task.
 
 The contract change is ticket `20261124-task-status-and-blocked-by`.
 Child tickets in monkey-tasks hold the app work.
+
+## Amendment 2026-11-30: a deed is its own kind
+
+ADR `20261130-work-notes-name-their-kind` replaces "one note kind for
+work". A deed keeps `kind: "[[deeds]]"` when the reader parses it, and
+its schema requires a status. The app reads the kind and stops using the
+status to spot a deed. Deeds leave `Deeds/` for the shared `Dock/`
+folder. A deed now needs a `created` date, so the reader no longer
+accepts a missing one, and its fixture changes. The rest of this record
+stands: done is a `completed` date, `blocked by` is a graph, and the
+drag `order` holds "do this next".
