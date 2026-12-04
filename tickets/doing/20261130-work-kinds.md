@@ -40,12 +40,19 @@ deed schema.
 
 ## Acceptance
 
-- [ ] Each kind passes with its own fields and `created`, and fails
+- [x] Each kind passes with its own fields and `created`, and fails
       without them.
-- [ ] A deed without a status, and a task with one, fail.
-- [ ] A quest without `due`, and a series with `due`, fail.
-- [ ] The live vault sweep passes with no failures.
-- [ ] `VOCABULARY.md` and the CLI help name the four kinds and
+- [x] A deed without a status, and a task with one, fail.
+- [x] A quest without `due`, and a series with `due`, fail.
+- [x] The live vault sweep passes with no failures.
+- [x] `VOCABULARY.md` and the CLI help name the four kinds and
       `Dock/`.
 
 ## Outcome
+
+`workFrontmatter` picks one schema by `kind`: tasks, deeds, quests and
+series, each built on one shared base. A deed needs `status` and
+`created`, a quest `due`, a series `makes` and no `due`. A status on
+another kind is an error. `VOCABULARY.md` names `Dock/` and the four
+kinds, and so does the CLI help. The live vault sweep passes at
+`ae9caae` with no failures. `0.7.0` ships the change.
