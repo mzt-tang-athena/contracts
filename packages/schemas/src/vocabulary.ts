@@ -166,13 +166,13 @@ const seriesLink = wikilink.nullish();
  * The cast is the loose object's: its index signature types every key
  * `unknown`, which hides the two keys this reads.
  */
-function foldLegacyList<T extends object>(values: T): Omit<T, "lists"> {
+function foldLegacyList<T extends object>(values: T): T {
   const { lists, ...rest } = values as T & { lists?: string[] | null };
   const inherited = lists?.[0];
-  const kept = rest as Omit<T, "lists"> & { list?: string | null };
+  const kept = rest as T & { list?: string | null };
   return (kept.list === undefined && inherited !== undefined
     ? { ...kept, list: inherited }
-    : kept) as Omit<T, "lists">;
+    : kept) as T;
 }
 
 /**
@@ -218,7 +218,8 @@ const seriesSchemas = workKindSchemas("series", {
   title: z.string().min(1).nullish(),
   created: requiredDate("a series note needs a created date"),
   /** The kind of note this series spawns. */
-  makes: wikilink.pipe(
+  makes: z.preprocess(
+    toWikilink,
     z.enum(["[[tasks]]", "[[quests]]"], {
       error: (issue) =>
         issue.input == null

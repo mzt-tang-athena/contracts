@@ -285,7 +285,7 @@ describe("quest notes", () => {
 
 describe("series notes", () => {
   it("need makes, and makes names tasks or quests", () => {
-    for (const makes of [undefined, null, "", "[[deeds]]", "[[lists]]", "[[series]]"]) {
+    for (const makes of [undefined, null]) {
       const result = workFrontmatter.safeParse({
         kind: "[[series]]",
         created,
@@ -293,6 +293,21 @@ describe("series notes", () => {
       });
       expect(result.success).toBe(false);
       expect(issuePaths(result)).toEqual(["makes"]);
+      expect(result.error?.issues[0].message).toBe(
+        "a series needs makes, [[tasks]] or [[quests]]",
+      );
+    }
+    for (const makes of ["", "[[deeds]]", "[[lists]]", "[[series]]"]) {
+      const result = workFrontmatter.safeParse({
+        kind: "[[series]]",
+        created,
+        makes,
+      });
+      expect(result.success).toBe(false);
+      expect(issuePaths(result)).toEqual(["makes"]);
+      expect(result.error?.issues[0].message).toBe(
+        "makes must be [[tasks]] or [[quests]]",
+      );
     }
     for (const makes of ["tasks", "[[tasks]]", "quests", "[[quests]]"]) {
       const result = workFrontmatter.safeParse({
