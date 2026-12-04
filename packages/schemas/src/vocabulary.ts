@@ -96,16 +96,15 @@ const statusLinks = [
   "[[someday]]",
 ] as const;
 
-export const taskStatus = z.preprocess(wrapStatus, z.enum(statusLinks).nullish());
+const statusLink = z.enum(statusLinks, {
+  error: (issue) =>
+    issue.input == null ? "a deed needs a status" : undefined,
+});
+
+export const taskStatus = z.preprocess(wrapStatus, statusLink.nullish());
 export type TaskStatus = NonNullable<z.infer<typeof taskStatus>>;
 
-const deedStatus = z.preprocess(
-  wrapStatus,
-  z.enum(statusLinks, {
-    error: (issue) =>
-      issue.input == null ? "a deed needs a status" : undefined,
-  }),
-);
+const deedStatus = z.preprocess(wrapStatus, statusLink);
 
 const optionalList = <T extends z.ZodTypeAny>(value: T) =>
   // Single values exist in the vault; normalize them into one-item lists.
