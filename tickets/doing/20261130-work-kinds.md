@@ -2,7 +2,7 @@
 title: Work notes name their kind, and Dock is their folder
 created: 2026-11-30
 priority: normal
-assignee:
+assignee: omp
 pr:
 depends: []
 ---
