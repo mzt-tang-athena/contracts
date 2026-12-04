@@ -15,9 +15,10 @@ one second. A full receipt says nothing about the schemas. On 2026-12-04, PR #31
 the CI steps by hand instead.
 
 - Take `scripts/gate.sh` from project-template, as monkey-tasks did.
-- Add a `ci` target that runs what `ci.yml` runs: `lint` first, so
-  the record check and prose lint stay, then the vale-rules test, `npm test`, `npm run typecheck`,
-  `npm run build` and `npm run check:package`.
+- Add a `ci` target that runs what `ci.yml` runs. It runs `lint`
+  first, so the record check and prose lint stay. Then it runs the
+  vale-rules test, `npm test`, `npm run typecheck`, `npm run build`
+  and `npm run check:package`.
 - Keep `lint` as the fast gate.
 - README names `scripts/gate.sh` as the step before a PR.
 
