@@ -15,10 +15,10 @@ Rules that hold for all note types:
   the link form.
 - Dates are `YYYY-MM-DD`. Datetimes are `YYYY-MM-DDTHH:MM`, seconds
   optional. No time zones; the phone's local time is the meaning.
-- An absent property means the documented default. Only `kind` is
-  required on a deed note, and on a notes, references or waypoints
-  note. A task or list note also needs `created`, and an agent note
-  also needs `created` and `categories`.
+- An absent property means the documented default. A notes,
+  references or waypoints note needs only `kind`. A work note needs
+  `created` too. A deed also needs `status`, a quest `due`, and a
+  series `makes`.
 - Properties the schemas do not know are preserved, never rejected, so
   notes keep whatever Obsidian plugins add.
 - Anything the app or a query needs lives in the note. Filesystem
@@ -28,8 +28,7 @@ Rules that hold for all note types:
 
 | Folder | Holds |
 |---|---|
-| `Tasks/` | task notes; list notes in `Tasks/Lists/` |
-| `Deeds/` | deeds: tasks with a status |
+| `Dock/` | work notes: tasks, deeds, quests, series and lists |
 | `Notes/` | the operator's own thinking |
 | `References/` | things the operator looks up |
 | `Waypoints/` | the areas of the operator's life |
@@ -42,6 +41,9 @@ Rules that hold for all note types:
 | `Attachments/` | images and drawings |
 | `TaskForge/` | TaskForge app settings; the app owns them |
 
+A work note's `kind` decides what it is, never its folder. `Tasks/`,
+`Deeds/` and `Tasks/Lists/` retire, and their notes move to `Dock/`.
+
 The root notes (`deeds.md`, `notes.md` and the rest) are hubs that embed
 a Base.
 
@@ -50,22 +52,41 @@ a Base.
   name make `[[name]]` links ambiguous.
 - Link by name, `[[name]]`, not by folder path.
 
+## Work notes
+
+Every work note names its role in `kind`. Each kind has its own schema,
+built on one shared base, and `workFrontmatter` picks one by `kind`.
+
+| Kind | `due` | `status` | Holds |
+|---|---|---|---|
+| `"[[tasks]]"` | optional | never | owed work |
+| `"[[deeds]]"` | optional | required | a project with a status |
+| `"[[quests]]"` | required | never | an event you could join |
+| `"[[series]]"` | never | never | what repeats or spawns |
+
+Every work note needs `created`. A status on any kind but a deed is an
+error. A dated task or quest may link to its series with
+`series: "[[<series name>]]"`. See ADR
+`20261130-work-notes-name-their-kind`.
+
 ## Task notes
 
-One file per task in `Tasks/`. The filename is what the task is. The
-body is optional free text, usually empty.
+One file per task in `Dock/`. The filename is what the task is. The
+body is optional free text, usually empty. A task parses as
+`"[[tasks]]"` and never carries a `status`.
 
 | Property | Form | Default when absent | Meaning |
 |---|---|---|---|
-| `kind` | `"[[tasks]]"` or `"[[deeds]]"` | required | the note type marker; both read as `"[[tasks]]"` |
-| `created` | date | required | the day the task was created |
-| `completed` | date | open | present means done; the date is when |
+| `kind` | `"[[tasks]]"` | required | the note type marker |
+| `created` | date or datetime | required | the day the task was created |
+| `completed` | date or datetime | open | present means done; the date is when |
 | `due` | date or datetime | unscheduled | the day the task matters |
 | `reminders` | datetimes | silent | when the phone buzzes; several allowed |
 | `recurrence` | RRULE string | one-off | iCalendar recurrence for `due` |
+| `recurrence previous` | wikilink | none | the earlier repeat this one follows |
+| `series` | wikilink | none | the series note this dated task belongs to |
 | `alert weight` | `harsh` or `quiet` | quiet | `harsh` opts in to an alarm; `quiet` is a normal reminder |
 | `list` | wikilink | Main | the one list this task belongs to |
-| `status` | `"[[backlog]]"`, `"[[active]]"`, `"[[done]]"`, `"[[dropped]]"`, `"[[someday]]"` | plain task | lifecycle stage; a task with a status is a deed |
 | `blocked by` | wikilinks | unblocked | each linked note must finish before this one starts |
 
 An old `lists` property reads its first link. It is validated, then
@@ -79,15 +100,12 @@ The schema reports a warning for that other value, and not for an empty
 one. A warning is not an error: the note stays valid, its row stays,
 and the app can name the value to fix. An error still hides the row.
 
-A status holds its quoted wikilink form. Bare values (`backlog`) exist
-in older notes and are wrapped on read.
-
 An old `after` property holds order links. The reader checks it and
 keeps it in the output. It never reads it as `blocked by`. Most `after`
 links mean order. A vault tidy splits it later.
 
-Derived state: done means `completed` is present, for every task. A
-note whose `status` and `completed` disagree still reads. The schema
+Derived state: done means `completed` is present, for every work note.
+A note whose `status` and `completed` disagree still reads. The schema
 warns about it. The app writes the two together.
 
 Deferred until a consumer exists: `cancelled`, `updatedAt`, manual
@@ -95,24 +113,66 @@ ordering inside a list, subtasks. See ticket 0004.
 
 ## Deed notes
 
-A deed is a task with a status. The app reads a deed note with the task
-schema, so the vault has one note kind for work. Deeds live in `Deeds/`.
+A deed is a project with a status. It parses as `"[[deeds]]"`, and it
+needs a `status` and a `created` date. A deed without a status is an
+error, not a task. Deeds live in `Dock/`.
 
-- A `kind` of `"[[deeds]]"` or a bare `deeds` parses to `"[[tasks]]"`.
-  The app writes the task kind on its next edit of a deed note.
-- A deed note may leave out `created`. A task note may not.
-- `parent deed`, `categories` and `types` are not task fields. The
-  reader does not read them, and keeps them untouched.
+| Property | Form | Default when absent | Meaning |
+|---|---|---|---|
+| `kind` | `"[[deeds]]"` | required | the note type marker |
+| `created` | date or datetime | required | the day the deed was created |
+| `status` | `"[[backlog]]"`, `"[[active]]"`, `"[[done]]"`, `"[[dropped]]"`, `"[[someday]]"` | required | the stage the project is at |
+| `completed` | date or datetime | open | present means done; the date is when |
+| `due` | date or datetime | unscheduled | the day the deed matters |
+| `blocked by` | wikilinks | unblocked | each linked note must finish before this one starts |
 
-A deed with no status stays off the board and off Main. Free-form
-properties on individual deeds (`repo`, `pursuit`, `estimate`, `tags`)
-are kept as they are. See ADR `20261124-deeds-are-tasks-with-a-status`.
+A deed carries the other task fields too: `reminders`, `recurrence`,
+`alert weight` and `list`. A status holds its quoted wikilink form, and
+a bare value (`backlog`) is wrapped on read. Free-form properties on
+individual deeds (`repo`, `pursuit`, `estimate`, `tags`, `parent deed`,
+`categories`, `types`) are kept as they are.
+
+## Quest notes
+
+A quest is an event the operator could join, such as figure drawing.
+It parses as `"[[quests]]"` and needs a `due` date and a `created`
+date. It never carries a `status`. Skipping a quest breaks nothing.
+
+| Property | Form | Default when absent | Meaning |
+|---|---|---|---|
+| `kind` | `"[[quests]]"` | required | the note type marker |
+| `created` | date or datetime | required | the day the quest was written |
+| `due` | date or datetime | required | the day and time the event happens |
+| `series` | wikilink | none | the series note that made this quest |
+| `completed` | date or datetime | open | present means the operator went |
+| `blocked by` | wikilinks | unblocked | each linked note must finish first |
+
+A quest carries the other task fields too: `reminders`, `alert weight`
+and `list`. A `due` with a time is the usual form, because the operator
+plans the day around it.
+
+## Series notes
+
+A series holds what its dated notes share. It parses as `"[[series]]"`
+and needs `created` and `makes`. It has no `due` and no `status`.
+
+| Property | Form | Default when absent | Meaning |
+|---|---|---|---|
+| `kind` | `"[[series]]"` | required | the note type marker |
+| `created` | date or datetime | required | the day the series was written |
+| `makes` | `"[[tasks]]"` or `"[[quests]]"` | required | the kind of note the series spawns |
+| `recurrence` | RRULE string | evergreen | the rule the series repeats on |
+
+An evergreen is a series with no `recurrence`. Each time the operator
+plans it on a day, the app writes a dated task. A dated note links back
+with `series: "[[<series name>]]"`, and the series note's backlinks are
+the history.
 
 ## List notes
 
-One file per list in `Tasks/Lists/`. A list is a curated bucket of
-tasks; a task belongs to a list through its `list` property. A note
-with the old `lists` property reads its first link.
+One file per list in `Dock/`. A list is a curated bucket of work notes;
+a note belongs to a list through its `list` property. A note with the
+old `lists` property reads its first link.
 
 | Property | Form | Default when absent | Meaning |
 |---|---|---|---|

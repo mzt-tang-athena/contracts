@@ -6,21 +6,24 @@ import { z } from "zod";
  * Notes store wikilink-valued properties in their quoted form, for
  * example `status: "[[active]]"`. Dates are `YYYY-MM-DD`; datetimes are
  * `YYYY-MM-DDTHH:MM`, seconds optional. A `kind` reads as a bare value
- * or as its link form, and parses to a link. A task note parses the
- * deed kind as the task kind, so clients see one kind for work.
- * Everything unknown is preserved, never rejected, so notes keep
- * whatever frontmatter Obsidian plugins add.
+ * or as its link form, and parses to a link. Work notes name their
+ * role in `kind`: tasks, deeds, quests and series each have a schema,
+ * and `workFrontmatter` picks one by `kind`. Everything unknown is
+ * preserved, never rejected, so notes keep whatever frontmatter
+ * Obsidian plugins add.
  */
+
+function toWikilink(raw: unknown): unknown {
+  if (typeof raw !== "string") {
+    return raw;
+  }
+  const value = raw.trim();
+  return /^\[\[[^\]]+\]\]$/.test(value) ? value : `[[${value}]]`;
+}
 
 /** A wikilink-valued frontmatter value, for example "[[digital]]". */
 export const wikilink = z.preprocess(
-  (raw) => {
-    if (typeof raw !== "string") {
-      return raw;
-    }
-    const value = raw.trim();
-    return /^\[\[[^\]]+\]\]$/.test(value) ? value : `[[${value}]]`;
-  },
+  toWikilink,
   z.string().regex(/^\[\[[^\]]+\]\]$/, "expected a wikilink like \"[[name]]\""),
 );
 export type Wikilink = z.infer<typeof wikilink>;
@@ -37,12 +40,10 @@ export const isoDate = z
 export type IsoDate = z.infer<typeof isoDate>;
 
 /** Date or datetime: YYYY-MM-DD or YYYY-MM-DDTHH:MM(:SS). */
-export const dateOrDatetime = z
-  .string()
-  .regex(
-    /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?$/,
-    "expected a date like 2026-10-21 or a datetime like 2026-10-21T15:00",
-  );
+const datePattern = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?$/;
+const dateMessage =
+  "expected a date like 2026-10-21 or a datetime like 2026-10-21T15:00";
+export const dateOrDatetime = z.string().regex(datePattern, dateMessage);
 export type DateOrDatetime = z.infer<typeof dateOrDatetime>;
 
 /** Datetime: YYYY-MM-DDTHH:MM(:SS). */
@@ -74,20 +75,36 @@ export const alertWeights = ["harsh", "quiet"] as const;
 export type AlertWeight = (typeof alertWeights)[number];
 
 /**
- * Task status. A task with a status is a deed. Canonical storage is
- * the quoted wikilink form. Bare values ("backlog") exist in older
- * notes and are wrapped; the app's write path canonicalizes them.
+ * Status of a deed. A deed is the one work kind with a status.
+ * Canonical storage is the quoted wikilink form. Bare values
+ * ("backlog") exist in older notes and are wrapped; the app's write
+ * path canonicalizes them.
  */
 const statusValues = ["backlog", "active", "done", "dropped", "someday"] as const;
 
-export const taskStatus = z.preprocess(
-  (raw) =>
-    typeof raw === "string" && (statusValues as readonly string[]).includes(raw)
-      ? `[[${raw}]]`
-      : raw,
-  z.enum(["[[backlog]]", "[[active]]", "[[done]]", "[[dropped]]", "[[someday]]"]).nullish(),
-);
+function wrapStatus(raw: unknown): unknown {
+  return typeof raw === "string" && (statusValues as readonly string[]).includes(raw)
+    ? `[[${raw}]]`
+    : raw;
+}
+
+const statusLinks = [
+  "[[backlog]]",
+  "[[active]]",
+  "[[done]]",
+  "[[dropped]]",
+  "[[someday]]",
+] as const;
+
+const statusLink = z.enum(statusLinks, {
+  error: (issue) =>
+    issue.input == null ? "a deed needs a status" : undefined,
+});
+
+export const taskStatus = z.preprocess(wrapStatus, statusLink.nullish());
 export type TaskStatus = NonNullable<z.infer<typeof taskStatus>>;
+
+const deedStatus = z.preprocess(wrapStatus, statusLink);
 
 const optionalList = <T extends z.ZodTypeAny>(value: T) =>
   // Single values exist in the vault; normalize them into one-item lists.
@@ -97,68 +114,166 @@ const optionalList = <T extends z.ZodTypeAny>(value: T) =>
   ); // empty properties arrive as null
 
 /**
- * Frontmatter of a task note, per ticket 0004 and ADR
- * 20261124-deeds-are-tasks-with-a-status. A deed note reads here too:
- * its kind parses to `"[[tasks]]"`, and it may lack `created`.
- * `parent deed`, `categories` and `types` are not task fields, so the
- * loose object keeps them untouched. `after` is validated, kept in the
- * output, and never read as `blocked by`, because most of its links mean
- * order.
+ * The work kinds, per ADR 20261130-work-notes-name-their-kind. A work
+ * note names its role in `kind`, and its schema follows.
  */
-const taskFields = z
-  .object({
-    kind: wikilink.pipe(z.enum(["[[tasks]]", "[[deeds]]"])),
-    title: z.string().min(1).nullish(),
-    /** Manual position inside its tab; missing sorts after ordered. */
-    order: z.coerce.number().int().nullish(),
-    /** New notes carry the minute; older ones hold the date alone. */
-    created: dateOrDatetime.nullish(),
-    /** New notes carry the minute; older ones hold the date alone. */
-    completed: dateOrDatetime.nullish(),
-    due: dateOrDatetime.nullish(),
-    reminders: optionalList(isoDatetime),
-    recurrence: recurrenceRule.nullish(),
-    "recurrence previous": wikilink.nullish(),
-    /**
-     * How this task's alerts ring. An absent or empty value reads
-     * `quiet`, a normal reminder, with no warning. An unreadable value
-     * also reads `quiet`, and `taskWarnings` names it. A typo never
-     * silences an alert, because a normal reminder still rings once.
-     */
-    "alert weight": z.enum(alertWeights).default("quiet").catch("quiet"),
-    /** The one list this task belongs to; absent means Main. */
-    list: wikilink.nullish(),
-    /** Legacy. Validated so broken notes still fail, then dropped. */
-    lists: optionalList(wikilink),
-    /** A task with a status is a deed; absent means a plain task. */
-    status: taskStatus,
-    /** Each linked note must finish before this task can start. */
-    "blocked by": optionalList(wikilink),
-    /** Legacy order links, read as a list and kept in the output. */
-    after: optionalList(wikilink),
-  })
-  .loose();
+export const workKinds = ["tasks", "deeds", "quests", "series"] as const;
+export type WorkKind = (typeof workKinds)[number];
 
-export const taskFrontmatter = taskFields
-  .superRefine((values, ctx) => {
-    if (values.kind === "[[tasks]]" && values.created == null) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["created"],
-        message: "a task note needs a created date",
-      });
-    }
-  })
-  .transform((values): z.output<typeof taskFields> & { kind: "[[tasks]]" } => {
-    const { lists, ...rest } = values;
-    const inherited = lists?.[0];
-    const next =
-      rest.list === undefined && inherited !== undefined
-        ? { ...rest, list: inherited }
-        : rest;
-    return { ...next, kind: "[[tasks]]" };
-  });
+const requiredDate = (missing: string) =>
+  z.string({ error: missing }).regex(datePattern, dateMessage);
+
+/**
+ * The fields tasks, deeds and quests share. `parent deed`, `categories`
+ * and `types` are not work fields, so the loose objects keep them
+ * untouched. `after` is validated, kept in the output, and never read as
+ * `blocked by`, because most of its links mean order.
+ */
+const datedFields = {
+  title: z.string().min(1).nullish(),
+  /** Manual position inside its tab; missing sorts after ordered. */
+  order: z.coerce.number().int().nullish(),
+  /** New notes carry the minute; older ones hold the date alone. */
+  completed: dateOrDatetime.nullish(),
+  reminders: optionalList(isoDatetime),
+  recurrence: recurrenceRule.nullish(),
+  "recurrence previous": wikilink.nullish(),
+  /**
+   * How this note's alerts ring. An absent or empty value reads
+   * `quiet`, a normal reminder, with no warning. An unreadable value
+   * also reads `quiet`, and `taskWarnings` names it. A typo never
+   * silences an alert, because a normal reminder still rings once.
+   */
+  "alert weight": z.enum(alertWeights).default("quiet").catch("quiet"),
+  /** The one list this note belongs to; absent means Main. */
+  list: wikilink.nullish(),
+  /** Legacy. Validated so broken notes still fail, then dropped. */
+  lists: optionalList(wikilink),
+  /** Each linked note must finish before this one can start. */
+  "blocked by": optionalList(wikilink),
+  /** Legacy order links, read as a list and kept in the output. */
+  after: optionalList(wikilink),
+};
+
+/** Only a deed has a status, so another kind reads it as an error. */
+const noStatus = z.null({ error: "only a deed has a status" }).nullish();
+
+/** A dated task or quest may link to the series that made it. */
+const seriesLink = wikilink.nullish();
+
+/**
+ * Read an old `lists` as `list` on the note that has none, and drop it.
+ * The cast is the loose object's: its index signature types every key
+ * `unknown`, which hides the two keys this reads.
+ */
+function foldLegacyList<T extends object>(values: T): T {
+  const { lists, ...rest } = values as T & { lists?: string[] | null };
+  const inherited = lists?.[0];
+  const kept = rest as T & { list?: string | null };
+  return (kept.list === undefined && inherited !== undefined
+    ? { ...kept, list: inherited }
+    : kept) as T;
+}
+
+/**
+ * One schema of a work kind. `strict` reads the kind as the link form
+ * only, which `workFrontmatter` needs to pick a schema by it. `note`
+ * also reads the bare form.
+ */
+function workKindSchemas<K extends WorkKind, S extends z.ZodRawShape>(
+  kind: K,
+  shape: S,
+) {
+  const link = `[[${kind}]]` as const;
+  return {
+    strict: z.object({ kind: z.literal(link), ...shape }).loose(),
+    note: z.object({ kind: wikilink.pipe(z.literal(link)), ...shape }).loose(),
+  };
+}
+
+const taskSchemas = workKindSchemas("tasks", {
+  ...datedFields,
+  created: requiredDate("a task note needs a created date"),
+  due: dateOrDatetime.nullish(),
+  status: noStatus,
+  series: seriesLink,
+});
+
+const deedSchemas = workKindSchemas("deeds", {
+  ...datedFields,
+  created: requiredDate("a deed note needs a created date"),
+  due: dateOrDatetime.nullish(),
+  status: deedStatus,
+});
+
+const questSchemas = workKindSchemas("quests", {
+  ...datedFields,
+  created: requiredDate("a quest note needs a created date"),
+  due: requiredDate("a quest needs a due date"),
+  status: noStatus,
+  series: seriesLink,
+});
+
+const seriesSchemas = workKindSchemas("series", {
+  title: z.string().min(1).nullish(),
+  created: requiredDate("a series note needs a created date"),
+  /** The kind of note this series spawns. */
+  makes: z.preprocess(
+    toWikilink,
+    z.enum(["[[tasks]]", "[[quests]]"], {
+      error: (issue) =>
+        issue.input == null
+          ? "a series needs makes, [[tasks]] or [[quests]]"
+          : "makes must be [[tasks]] or [[quests]]",
+    }),
+  ),
+  /** The series' rule. Without one, the operator plans each dated note. */
+  recurrence: recurrenceRule.nullish(),
+  /** A series has no date of its own; its dated notes carry it. */
+  due: z.null({ error: "a series has no due date" }).nullish(),
+  status: noStatus,
+});
+
+/** Frontmatter of a task note: owed work, never a status. */
+export const taskFrontmatter = taskSchemas.note.transform(foldLegacyList);
 export type TaskFrontmatter = z.infer<typeof taskFrontmatter>;
+
+/** Frontmatter of a deed note: a project, always with a status. */
+export const deedFrontmatter = deedSchemas.note.transform(foldLegacyList);
+export type DeedFrontmatter = z.infer<typeof deedFrontmatter>;
+
+/** Frontmatter of a quest note: an event the operator could join. */
+export const questFrontmatter = questSchemas.note.transform(foldLegacyList);
+export type QuestFrontmatter = z.infer<typeof questFrontmatter>;
+
+/** Frontmatter of a series note: what its dated notes share. */
+export const seriesFrontmatter = seriesSchemas.note;
+export type SeriesFrontmatter = z.infer<typeof seriesFrontmatter>;
+
+function withBareKind(raw: unknown): unknown {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return raw;
+  const kind = (raw as { kind?: unknown }).kind;
+  return typeof kind === "string" ? { ...raw, kind: toWikilink(kind) } : raw;
+}
+
+/**
+ * Frontmatter of any work note, picked by `kind` in either shape. The
+ * kind decides what the note is, never the folder.
+ */
+export const workFrontmatter = z.preprocess(
+  withBareKind,
+  z.discriminatedUnion(
+    "kind",
+    [
+      taskSchemas.strict.transform(foldLegacyList),
+      deedSchemas.strict.transform(foldLegacyList),
+      questSchemas.strict.transform(foldLegacyList),
+      seriesSchemas.strict,
+    ],
+    { error: "expected kind [[tasks]], [[deeds]], [[quests]] or [[series]]" },
+  ),
+);
+export type WorkFrontmatter = z.output<typeof workFrontmatter>;
 
 function rawStatus(raw: unknown): TaskStatus | null {
   const parsed = taskStatus.safeParse(raw);
@@ -220,7 +335,7 @@ export const listFrontmatter = z
 export type ListFrontmatter = z.infer<typeof listFrontmatter>;
 
 /** A task is done exactly when its completed date is present. */
-export function taskIsDone(task: TaskFrontmatter): boolean {
+export function taskIsDone(task: { completed?: string | null }): boolean {
   return task.completed != null && task.completed !== "";
 }
 

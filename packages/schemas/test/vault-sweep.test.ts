@@ -1,22 +1,26 @@
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { journalFileName, taskFrontmatter, validateNote } from "../src/index.js";
+import { journalFileName, validateNote, workFrontmatter } from "../src/index.js";
 
 const vault = "/home/monkey/vault/main";
 const journalFolder = join(vault, "Journal", "Daily");
 
+// The move to Dock/ is pending, so the sweep reads both the old folders
+// and the new one.
+const workFolders = ["Dock", "Tasks", "Deeds"];
+
 describe.skipIf(!existsSync(vault))("live vault sweep", () => {
-  it("every real task and deed note validates against the task schema", () => {
+  it("every real work note validates against its own kind's schema", () => {
     const failures: string[] = [];
     let notes = 0;
-    for (const folder of ["Tasks", "Deeds"]) {
+    for (const folder of workFolders) {
       const dir = join(vault, folder);
-      const files = readdirSync(dir).filter((f) => f.endsWith(".md"));
-      notes += files.length;
-      for (const file of files) {
+      if (!existsSync(dir)) continue;
+      for (const file of readdirSync(dir).filter((f) => f.endsWith(".md"))) {
         const text = readFileSync(join(dir, file), "utf8");
-        const result = validateNote(file, text, taskFrontmatter);
+        notes += 1;
+        const result = validateNote(file, text, workFrontmatter);
         if (result.errors) {
           failures.push(
             `${folder}/${file}: ${result.errors.issues.map((i) => `${i.path.join(".")} ${i.message}`).join("; ")}`,
