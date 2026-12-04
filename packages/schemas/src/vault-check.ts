@@ -7,9 +7,9 @@ import {
   listFrontmatter,
   noteFrontmatter,
   referenceFrontmatter,
-  taskFrontmatter,
   taskWarningDetails,
   waypointFrontmatter,
+  workFrontmatter,
 } from "./vocabulary.js";
 
 // The vault checker, per ADR 20261126-vault-writing-standards: one
@@ -132,8 +132,10 @@ export function checkNote(input: NoteInput, names: NoteNames): Problem[] {
 
   switch (kind) {
     case "tasks":
-    case "deeds": {
-      const parsed = taskFrontmatter.safeParse(values);
+    case "deeds":
+    case "quests":
+    case "series": {
+      const parsed = workFrontmatter.safeParse(values);
       if (!parsed.success) addIssues(parsed.error.issues, add);
       for (const warning of taskWarningDetails(values)) {
         add(warning.field, "warning", warning.message);

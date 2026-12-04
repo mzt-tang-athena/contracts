@@ -43,6 +43,9 @@ usage: vault-check [<path>] [options]
 output: one line per problem, "path: field: message"; a warning's message
 starts with "warning: ". A folder the checker cannot read is skipped with
 "path: -: warning: unreadable, skipped".
+work notes: Dock/ holds tasks, deeds, quests and series, and each one is
+checked by its kind. A task, quest or series has no status; only a deed does.
+A quest needs due, and a series needs makes and has no due.
 agents folder: a note directly in Agents/ must be kind agents, or it is an
 error. A note in an Agents/ subfolder is a warning, because the folder is flat.
 operator kinds: a malformed notes, references or waypoints note is a warning,

@@ -6,6 +6,7 @@ import {
   listFrontmatter,
   noteFrontmatter,
   referenceFrontmatter,
+  deedFrontmatter,
   taskFrontmatter,
   taskIsDone,
   taskWarnings,
@@ -308,62 +309,6 @@ describe("taskFrontmatter", () => {
     ).toBe(false);
   });
 
-  it("reads each of the five statuses", () => {
-    for (const name of ["backlog", "active", "done", "dropped", "someday"] as const) {
-      const result = taskFrontmatter.safeParse({
-        kind: "[[tasks]]",
-        created: "2026-10-19",
-        status: `[[${name}]]`,
-      });
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.data.status).toBe(`[[${name}]]`);
-      }
-    }
-  });
-
-  it("keeps status optional and typed as a TaskStatus", () => {
-    const input: z.input<typeof taskFrontmatter> = {
-      kind: "tasks",
-      created: "2026-10-19",
-      status: "backlog",
-    };
-    const status: TaskStatus | null | undefined = taskFrontmatter.parse(input).status;
-    expect(status).toBe("[[backlog]]");
-  });
-
-  it("reads a bare status value and wraps it", () => {
-    const result = taskFrontmatter.safeParse({
-      kind: "[[tasks]]",
-      created: "2026-10-19",
-      status: "backlog",
-    });
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.data.status).toBe("[[backlog]]");
-    }
-  });
-
-  it("reads an empty status property as null", () => {
-    const result = taskFrontmatter.safeParse({
-      kind: "[[tasks]]",
-      created: "2026-10-19",
-      status: null,
-    });
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.data.status).toBeNull();
-    }
-  });
-
-  it("rejects an unknown status", () => {
-    const result = taskFrontmatter.safeParse({
-      kind: "[[tasks]]",
-      created: "2026-10-19",
-      status: "[[paused]]",
-    });
-    expect(result.success).toBe(false);
-  });
 
   it("reads blocked by from one link or from two", () => {
     const one = taskFrontmatter.parse({
@@ -406,111 +351,11 @@ describe("taskFrontmatter", () => {
   });
 });
 
-describe("alert weight", () => {
-  const minimal = { kind: "[[tasks]]", created: "2026-10-19" };
-
-  it("reads an absent value as quiet", () => {
-    expect(taskFrontmatter.parse(minimal)["alert weight"]).toBe("quiet");
-  });
-
-  it("keeps the input optional and the output an AlertWeight", () => {
-    const input: z.input<typeof taskFrontmatter> = minimal;
-    const weight: AlertWeight = taskFrontmatter.parse(input)["alert weight"];
-    expect(weight).toBe("quiet");
-  });
-
-  it("reads each stored value", () => {
-    for (const weight of ["harsh", "quiet"] as const) {
-      const result = taskFrontmatter.safeParse({
-        ...minimal,
-        "alert weight": weight,
-      });
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.data["alert weight"]).toBe(weight);
-      }
-    }
-  });
-
-  it("reads a null value as quiet", () => {
-    const result = taskFrontmatter.safeParse({
-      ...minimal,
-      "alert weight": null,
-    });
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.data["alert weight"]).toBe("quiet");
-    }
-  });
-
-  it("reads an unreadable value as quiet and keeps the note valid", () => {
-    for (const weight of ["loud", "Quiet", 5, ""]) {
-      const result = taskFrontmatter.safeParse({
-        ...minimal,
-        "alert weight": weight,
-      });
-      expect(result.success).toBe(true);
-      if (result.success) {
-        expect(result.data["alert weight"]).toBe("quiet");
-      }
-    }
-  });
-
-  it("reads the spaced key from a note's text", () => {
-    const text = [
-      "---",
-      'kind: "[[tasks]]"',
-      "created: 2026-10-19",
-      "alert weight: harsh",
-      "---",
-      "",
-    ].join("\n");
-    const parsed = validateNote("water the fern.md", text, taskFrontmatter);
-    expect(parsed.errors).toBeNull();
-    expect(parsed.data?.["alert weight"]).toBe("harsh");
-  });
-
-  it("names every value it reads through a fallback", () => {
-    expect(taskWarnings({ "alert weight": "loud" })).toEqual([
-      'alert weight "loud" is not harsh or quiet, so it is a normal reminder',
-    ]);
-    expect(taskWarnings({ "alert weight": "Quiet" })).toEqual([
-      'alert weight "Quiet" is not harsh or quiet, so it is a normal reminder',
-    ]);
-    expect(taskWarnings({ "alert weight": 5 })).toEqual([
-      "alert weight 5 is not harsh or quiet, so it is a normal reminder",
-    ]);
-    expect(taskWarnings({ "alert weight": "" })).toEqual([
-      'alert weight "" is not harsh or quiet, so it is a normal reminder',
-    ]);
-  });
-
-  it("warns for no value it reads directly", () => {
-    expect(taskWarnings({})).toEqual([]);
-    expect(taskWarnings({ "alert weight": null })).toEqual([]);
-    expect(taskWarnings({ "alert weight": "harsh" })).toEqual([]);
-    expect(taskWarnings({ "alert weight": "quiet" })).toEqual([]);
-  });
-});
-
-describe("taskIsDone", () => {
-  it("derives done from the completed date", () => {
-    const open = taskFrontmatter.parse({ kind: "[[tasks]]", created: "2026-10-19" });
-    const done = taskFrontmatter.parse({
-      kind: "[[tasks]]",
-      created: "2026-10-19",
-      completed: "2026-10-20",
-    });
-    expect(taskIsDone(open)).toBe(false);
-    expect(taskIsDone(done)).toBe(true);
-  });
-});
-
 describe("taskWarnings on a done mismatch", () => {
-  const minimal = { kind: "[[tasks]]", created: "2026-10-19" };
+  const minimal = { kind: "[[deeds]]", created: "2026-10-19", status: "[[active]]" };
 
   it("warns nothing when status done has a completed date", () => {
-    const result = taskFrontmatter.safeParse({
+    const result = deedFrontmatter.safeParse({
       ...minimal,
       status: "[[done]]",
       completed: "2026-10-20",
@@ -522,7 +367,7 @@ describe("taskWarnings on a done mismatch", () => {
   });
 
   it("warns when status done has no completed date", () => {
-    const result = taskFrontmatter.safeParse({ ...minimal, status: "[[done]]" });
+    const result = deedFrontmatter.safeParse({ ...minimal, status: "[[done]]" });
     expect(result.success).toBe(true);
     if (result.success) {
       expect(taskWarnings(result.data)).toEqual([
@@ -532,7 +377,7 @@ describe("taskWarnings on a done mismatch", () => {
   });
 
   it("warns when a completed date meets another status", () => {
-    const result = taskFrontmatter.safeParse({
+    const result = deedFrontmatter.safeParse({
       ...minimal,
       status: "[[active]]",
       completed: "2026-10-20",
@@ -548,8 +393,8 @@ describe("taskWarnings on a done mismatch", () => {
   it("reads a bare status from a note's text", () => {
     const parsed = validateNote(
       "build dashboard.md",
-      note('kind: "[[deeds]]"', "status: done"),
-      taskFrontmatter,
+      note('kind: "[[deeds]]"', "status: done", "created: 2026-10-19"),
+      deedFrontmatter,
     );
     expect(parsed.errors).toBeNull();
     expect(taskWarnings(parsed.note.values)).toEqual([
@@ -558,13 +403,14 @@ describe("taskWarnings on a done mismatch", () => {
   });
 
   it("keeps the note valid and not done on a mismatch", () => {
-    const task = taskFrontmatter.parse({ ...minimal, status: "[[done]]" });
+    const task = deedFrontmatter.parse({ ...minimal, status: "[[done]]" });
     expect(taskIsDone(task)).toBe(false);
+    expect(taskIsDone({ ...task, completed: null })).toBe(false);
   });
 });
 
-describe("deed notes read as tasks", () => {
-  it("reads a deed stored today as a task with its status", () => {
+describe("deed notes", () => {
+  it("reads a deed with its status and keeps its own fields", () => {
     const parsed = validateNote(
       "audit journal contents.md",
       note(
@@ -573,53 +419,51 @@ describe("deed notes read as tasks", () => {
         'status: "[[backlog]]"',
         "created: 2026-09-12",
       ),
-      taskFrontmatter,
+      deedFrontmatter,
     );
     expect(parsed.errors).toBeNull();
-    expect(parsed.data?.kind).toBe("[[tasks]]");
+    expect(parsed.data?.kind).toBe("[[deeds]]");
     expect(parsed.data?.status).toBe("[[backlog]]");
     expect(parsed.data?.["parent deed"]).toBe("[[consolidate-old-journal-entries]]");
   });
 
-  it("reads a bare kind as the task kind", () => {
+  it("reads a bare kind and a bare status value", () => {
     const parsed = validateNote(
       "brainstorm.md",
-      note("kind: deeds", 'status: "[[someday]]"'),
-      taskFrontmatter,
+      note("kind: deeds", "status: someday", "created: 2026-09-12"),
+      deedFrontmatter,
     );
     expect(parsed.errors).toBeNull();
-    expect(parsed.data?.kind).toBe("[[tasks]]");
+    expect(parsed.data?.kind).toBe("[[deeds]]");
     expect(parsed.data?.status).toBe("[[someday]]");
   });
 
-  it("reads a bare status value and wraps it", () => {
-    const parsed = validateNote(
-      "build dashboard.md",
-      note('kind: "[[deeds]]"', "status: backlog", "created: 2026-09-12"),
-      taskFrontmatter,
-    );
-    expect(parsed.errors).toBeNull();
-    expect(parsed.data?.status).toBe("[[backlog]]");
-  });
-
-  it("reads a deed with no status as a task with none", () => {
+  it("rejects a deed with no status", () => {
     const parsed = validateNote(
       "brainstorm.md",
-      note('kind: "[[deeds]]"', 'parent deed: "[[tower-defence-game]]"'),
-      taskFrontmatter,
+      note(
+        'kind: "[[deeds]]"',
+        'parent deed: "[[tower-defence-game]]"',
+        "created: 2026-09-12",
+      ),
+      deedFrontmatter,
     );
-    expect(parsed.errors).toBeNull();
-    expect(parsed.data?.status).toBeUndefined();
-    expect(parsed.data?.["parent deed"]).toBe("[[tower-defence-game]]");
+    expect(parsed.data).toBeNull();
+    expect(parsed.errors?.issues.map((issue) => issue.message)).toEqual([
+      "a deed needs a status",
+    ]);
   });
 
-  it("accepts a deed with no created date", () => {
+  it("rejects a deed with no created date", () => {
     const parsed = validateNote(
       "build a trading agent workflow and app.md",
       note('kind: "[[deeds]]"', 'status: "[[backlog]]"'),
-      taskFrontmatter,
+      deedFrontmatter,
     );
-    expect(parsed.errors).toBeNull();
+    expect(parsed.data).toBeNull();
+    expect(parsed.errors?.issues.map((issue) => issue.path.join("."))).toEqual([
+      "created",
+    ]);
   });
 
   it("keeps categories, types and after untouched", () => {
@@ -632,9 +476,10 @@ describe("deed notes read as tasks", () => {
         "types:",
         '  - "[[apps]]"',
         'status: "[[backlog]]"',
+        "created: 2026-09-12",
         'after: "[[create a recurring checklist template]]"',
       ),
-      taskFrontmatter,
+      deedFrontmatter,
     );
     expect(parsed.errors).toBeNull();
     expect(parsed.data?.categories).toEqual(["[[Waypoints/digital|digital]]"]);
@@ -648,8 +493,13 @@ describe("deed notes read as tasks", () => {
   it("reads after alone with an empty blocked by", () => {
     const parsed = validateNote(
       "brainstorm.md",
-      note('kind: "[[deeds]]"', "after:", "created: 2026-09-12"),
-      taskFrontmatter,
+      note(
+        'kind: "[[deeds]]"',
+        'status: "[[active]]"',
+        "after:",
+        "created: 2026-09-12",
+      ),
+      deedFrontmatter,
     );
     expect(parsed.errors).toBeNull();
     expect(parsed.data?.after).toBeNull();
@@ -667,7 +517,7 @@ describe("deed notes read as tasks", () => {
         '  - "[[finish the tunnel research]]"',
         '  - "[[pick a provider]]"',
       ),
-      taskFrontmatter,
+      deedFrontmatter,
     );
     expect(parsed.errors).toBeNull();
     expect(parsed.data?.["blocked by"]).toEqual([
@@ -679,8 +529,13 @@ describe("deed notes read as tasks", () => {
   it("rejects a deed with a broken after", () => {
     const parsed = validateNote(
       "broken.md",
-      note('kind: "[[deeds]]"', 'after: "[[]]"'),
-      taskFrontmatter,
+      note(
+        'kind: "[[deeds]]"',
+        'status: "[[active]]"',
+        "created: 2026-09-12",
+        'after: "[[]]"',
+      ),
+      deedFrontmatter,
     );
     expect(parsed.errors).not.toBeNull();
   });

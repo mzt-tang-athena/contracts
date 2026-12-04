@@ -14,7 +14,7 @@ import type { Problem } from "../src/vault-check.js";
 import { runCli } from "../src/vault-check-cli.js";
 
 const task = `---\nkind: "[[tasks]]"\ncreated: 2026-11-26\ntitle: Ship it\n---\n`;
-const deed = `---\nkind: "[[deeds]]"\nstatus: "[[done]]"\ncompleted: 2026-11-26\n---\n`;
+const deed = `---\nkind: "[[deeds]]"\nstatus: "[[done]]"\ncreated: 2026-11-26\ncompleted: 2026-11-26\n---\n`;
 const list = `---\nkind: "[[lists]]"\ncreated: 2026-11-26\n---\n`;
 const agent = `---\nkind: "[[agents]]"\ncreated: 2026-11-26\ncategories:\n  - "[[life engineering systems]]"\ntypes:\n  - "[[handover]]"\n---\n`;
 const notesNote = `---\nkind: "[[notes]]"\ncategories: "[[digital]]"\n---\n`;
@@ -81,6 +81,74 @@ describe("checkNote", () => {
     expect(check("Notes/thinking.md", notesNote)).toEqual([]);
     expect(check("References/miso-soup.md", reference)).toEqual([]);
     expect(check("Waypoints/physical.md", waypoint)).toEqual([]);
+  });
+
+  it("checks each work kind against its own schema, in any folder", () => {
+    const deedNote = `---\nkind: "[[deeds]]"\nstatus: "[[active]]"\ncreated: 2026-12-04\n---\n`;
+    const quest = `---\nkind: "[[quests]]"\ncreated: 2026-12-04\ndue: 2026-12-10T19:00\n---\n`;
+    const series = `---\nkind: "[[series]]"\ncreated: 2026-12-04\nmakes: "[[quests]]"\nrecurrence: FREQ=WEEKLY\n---\n`;
+    for (const folder of ["Dock", "Tasks", "Deeds"]) {
+      expect(check(`${folder}/a.md`, task)).toEqual([]);
+      expect(check(`${folder}/a.md`, deedNote)).toEqual([]);
+      expect(check(`${folder}/a.md`, quest)).toEqual([]);
+      expect(check(`${folder}/a.md`, series)).toEqual([]);
+    }
+    expect(check("Dock/Focus.md", list)).toEqual([]);
+  });
+
+  it("reports a deed with no status and a task with one", () => {
+    expect(
+      check("Dock/a.md", `---\nkind: "[[deeds]]"\ncreated: 2026-12-04\n---\n`),
+    ).toEqual([
+      {
+        path: "Dock/a.md",
+        field: "status",
+        severity: "error",
+        message: "a deed needs a status",
+      },
+    ]);
+    expect(
+      check("Dock/b.md", `---\nkind: "[[tasks]]"\ncreated: 2026-12-04\nstatus: "[[active]]"\n---\n`),
+    ).toEqual([
+      {
+        path: "Dock/b.md",
+        field: "status",
+        severity: "error",
+        message: "only a deed has a status",
+      },
+    ]);
+  });
+
+  it("reports a quest with no due date and a series with one", () => {
+    expect(
+      check("Dock/q.md", `---\nkind: "[[quests]]"\ncreated: 2026-12-04\n---\n`),
+    ).toContainEqual(
+      expect.objectContaining({ field: "due", severity: "error" }),
+    );
+    expect(
+      check(
+        "Dock/s.md",
+        `---\nkind: "[[series]]"\ncreated: 2026-12-04\nmakes: "[[tasks]]"\ndue: 2026-12-10\n---\n`,
+      ),
+    ).toContainEqual(
+      expect.objectContaining({ field: "due", severity: "error" }),
+    );
+    expect(
+      check("Dock/s.md", `---\nkind: "[[series]]"\ncreated: 2026-12-04\n---\n`),
+    ).toContainEqual(
+      expect.objectContaining({ field: "makes", severity: "error" }),
+    );
+  });
+
+  it("warns about a quest alert weight it reads through a fallback", () => {
+    expect(
+      check(
+        "Dock/q.md",
+        `---\nkind: "[[quests]]"\ncreated: 2026-12-04\ndue: 2026-12-10\nalert weight: loud\n---\n`,
+      ),
+    ).toContainEqual(
+      expect.objectContaining({ field: "alert weight", severity: "warning" }),
+    );
   });
 
   it("passes each operator kind with a kind alone", () => {
@@ -193,6 +261,14 @@ describe("checkNote", () => {
 });
 
 describe("runCli", () => {
+  it("names the four work kinds and Dock/ in its help", () => {
+    const { code, stdout } = runCli(["--help"], "");
+    expect(code).toBe(0);
+    for (const word of ["tasks", "deeds", "quests", "series", "Dock/"]) {
+      expect(stdout).toContain(word);
+    }
+  });
+
   it("checks one note and exits 0 in warn mode", () => {
     const root = makeVault({ "Tasks/broken.md": `---\nkind: "[[tasks]]"\n---\n` });
     const result = runCli([join(root, "Tasks/broken.md")], "", root);

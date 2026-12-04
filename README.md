@@ -7,10 +7,10 @@ GitHub Packages (ADR 0001).
 
 ## Plan
 
-1. `packages/schemas` - the notes vocabulary: task, deed, list and
-   agent notes, the operator's notes, references and waypoints, and the
-   journal file name. It moved from monkey-tasks and was first tagged
-   v0.1.0.
+1. `packages/schemas` - the notes vocabulary. It holds the work
+   kinds, lists, agent notes, the operator's notes, references,
+   waypoints, and the journal file name. It moved from monkey-tasks
+   and was first tagged v0.1.0.
 2. `packages/browser-driver` - the run event stream for the browser
    driver, tagged `browser-driver-v0.1.0`.
 3. `packages/vale-rules` - the shared `MyRules` Vale style pack, tagged
@@ -52,16 +52,19 @@ a deed note as a task with a status, and drops the deed schema.
 `v0.3.1` adds the agent note schema and the journal file name rule.
 `v0.4.0` adds the `vault-check` command and its package bin. `v0.5.0`
 adds the `Agents/` folder rule to that command. `v0.6.0` adds the three
-kinds the operator writes: notes, references and waypoints.
+kinds the operator writes: notes, references and waypoints. `v0.7.0`
+names a work note by its kind: tasks, deeds, quests and series share
+one union, and `Dock/` holds them all.
 
 ## Vault check
 
 `@mzt-tang-athena/schemas` ships `vault-check`, the one rule engine for
 the vault. ADR `docs/adr/20261126-vault-writing-standards.md` says why.
-It reads a note's `kind` and checks it against that kind's schema. It
-also checks a journal file name, and resolves the `types` links on an
-agent note against the vault's file names. It keeps `Agents/` flat, and
-holding agent notes only. A malformed notes, references or waypoints
+It reads a note's `kind` and checks it against that kind's schema. A
+task, deed, quest or series in `Dock/` each has one, and so does a list
+note. It also checks a journal file name, and resolves the `types` links
+on an agent note against the vault's file names. It keeps `Agents/`
+flat, and holding agent notes only. A malformed notes, references or waypoints
 note is a warning, and an error under `--agent`.
 
 ```sh
@@ -117,7 +120,7 @@ the publish workflow run, or publish by hand from a machine with a
 
 ```sh
 npm publish --workspace @mzt-tang-athena/schemas
-npm install @mzt-tang-athena/schemas@^0.6.0
+npm install @mzt-tang-athena/schemas@^0.7.0
 node_modules/.bin/vault-check --vault ~/vault/main
 ```
 
@@ -144,11 +147,11 @@ agree, then publishes.
 
 | Package | Tag |
 | --- | --- |
-| `schemas` | `v0.6.0` |
+| `schemas` | `v0.7.0` |
 | `browser-driver` | `browser-driver-v0.1.0` |
 | `vale-rules` | `vale-rules-v0.1.0` |
 
 ```sh
-git tag v0.6.0
-git push origin v0.6.0
+git tag v0.7.0
+git push origin v0.7.0
 ```
