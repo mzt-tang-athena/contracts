@@ -1,6 +1,6 @@
 {
   "name": "@mzt-tang-athena/schemas",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Notes vocabulary schemas for the monkey projects and athena services",
   "type": "module",
   "main": "dist/index.js",
@@ -12,6 +12,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./sqlite": {
+      "types": "./dist/sqlite.d.ts",
+      "default": "./dist/sqlite.js"
     },
     "./package.json": "./package.json"
   },
@@ -33,6 +37,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "prepack": "npm run build",
+    "pretest": "npm run build",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

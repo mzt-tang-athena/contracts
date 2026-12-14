@@ -127,21 +127,24 @@ export type ListColumn = keyof typeof listColumns;
 export const taskColumnNames = Object.keys(taskColumns) as TaskColumn[];
 export const listColumnNames = Object.keys(listColumns) as ListColumn[];
 
-/** One task row. A deed is a task row with a status, per ADR 20261124. */
-export const taskRow = z
-  .strictObject({ id: rowId, ...taskColumns })
-  .superRefine((row, ctx) => {
-    if (row.kind === "deeds" && row.status == null) {
-      ctx.addIssue({ code: "custom", path: ["status"], message: "a deed needs a status" });
-    }
-    if (row.kind === "tasks" && row.status != null) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["status"],
-        message: "only a deed has a status",
-      });
-    }
-  });
+/**
+ * One task row. A deed is a task row with a status, per ADR 20261124.
+ * The union makes a status on a task, and a deed without one, illegal.
+ */
+export const taskRow = z.discriminatedUnion("kind", [
+  z.strictObject({
+    id: rowId,
+    ...taskColumns,
+    kind: z.literal("tasks"),
+    status: z.null(),
+  }),
+  z.strictObject({
+    id: rowId,
+    ...taskColumns,
+    kind: z.literal("deeds"),
+    status: z.enum(deedStatuses),
+  }),
+]);
 export type TaskRow = z.infer<typeof taskRow>;
 
 /** One list row. */
