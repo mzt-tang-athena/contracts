@@ -18,8 +18,9 @@ small Db port with `run`, `get`, `all` and `transaction`. The
 `node:sqlite` driver sits behind `./sqlite`. The main entry stays
 free of Node modules.
 
-- **Guard.** A stamp more than a day ahead of the wall clock fails.
-  `Clock.seen` and a push both check it.
+- **Guard.** A stamp more than a day ahead of the corrected wall
+  clock fails. `Clock.seen` uses wall time plus the offset. A push
+  checks against the server clock.
 - **Offset.** Each push and pull reply carries the server's clock in
   `now`. The client stores `now` minus its wall clock as an offset.
   Stamps use wall time plus that offset.
@@ -30,6 +31,17 @@ free of Node modules.
   store as JSON text. `deleted` stores as 0 or 1.
 - **Next repeat id.** The id is the first 20 hex digits of SHA-1 of
   `next|<task id>|<next due>`. It needs no Node crypto module.
+- **Next due.** The core never parses a recurrence rule. The caller
+  passes the next due to `tickTask` and `untickTask`.
+- **Next repeat row.** It copies the fields the app's next note
+  holds, including kind, status and series. It leaves order,
+  blocked by and after empty. A later tick keeps an existing row,
+  so it does not overwrite an edit.
+- **Untick.** It clears `completed` and returns a deed to Active.
+  It tombstones the untouched next row, as the app deletes that
+  note. An edited or completed next row stays.
+- **Push count.** `accepted` counts the changes stored in the feed.
+  A replayed push stores none, so it returns zero.
 - **Wire batch.** `pushRequest`, `pushResponse`, `pullRequest` and
   `pullResponse` are Zod schemas in the same package.
 

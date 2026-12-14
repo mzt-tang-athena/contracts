@@ -27,6 +27,8 @@ import {
   recordPush,
   rowId,
   StampAheadError,
+  tickTask,
+  untickTask,
   writeCells,
   type Change,
   type TaskRowPatch,
@@ -197,6 +199,32 @@ describe("clock", () => {
     expect(kept.offset).toBe(900_000);
     reopened.close();
   });
+
+  it("pulls a stamp that is two days ahead of a slow device clock", () => {
+    const db = openSqlite(":memory:");
+    const twoDays = 2 * 24 * 60 * 60 * 1000;
+    const clock = new Clock(db, "phone", { now: () => base - twoDays });
+    const record: Change = {
+      stamp: formatStamp({ ms: base, counter: 0, node: "athena" }),
+      table: "tasks",
+      row: taskId,
+      column: "kind",
+      value: "tasks",
+      node: "athena",
+    };
+    const applied = applyPull(db, clock, {
+      changes: [record],
+      seq: 1,
+      now: base,
+    });
+    expect(applied).toBe(1);
+    expect(clock.offset).toBe(twoDays);
+    expect(
+      db.get<{ kind: string }>("SELECT kind FROM tasks WHERE id=?", taskId)
+        ?.kind,
+    ).toBe("tasks");
+    db.close();
+  });
 });
 
 describe("apply and write", () => {
@@ -345,6 +373,151 @@ describe("apply and write", () => {
   });
 });
 
+describe("tick and untick", () => {
+  const nextDue = "2026-12-10T18:30";
+
+  function seedRepeat(patch: TaskRowPatch = {}): { db: SqliteDb; clock: Clock } {
+    const { db, clock } = testDb();
+    writeCells(db, clock, "tasks", taskId, {
+      kind: "tasks",
+      name: "Take supplements",
+      title: "Take supplements",
+      created: "2026-12-01T09:00:00",
+      due: "2026-12-09T18:30",
+      recurrence: "FREQ=DAILY",
+      deleted: false,
+      ...patch,
+    });
+    return { db, clock };
+  }
+
+  it("copies status to a repeating deed successor that reads back", () => {
+    const { db, clock } = seedRepeat({ kind: "deeds", status: "active" });
+    const result = tickTask(db, clock, taskId, {
+      at: "2026-12-09T18:31:00",
+      nextDue,
+    });
+    expect(result.changed).toBe(true);
+    if (result.nextId === null) throw new Error("expected a next row");
+    const next = readTaskRow(db, result.nextId);
+    expect(next?.kind).toBe("deeds");
+    expect(next?.status).toBe("active");
+    expect(next?.completed).toBeNull();
+    db.close();
+  });
+
+  it("copies series_id and leaves blocking and order off the successor", () => {
+    const { db, clock } = seedRepeat({
+      series_id: otherId,
+      blocked_by_ids: [otherId],
+      after_ids: [otherId],
+      sort_order: 5,
+      body: "Two pills\n",
+    });
+    const result = tickTask(db, clock, taskId, {
+      at: "2026-12-09T18:31:00",
+      nextDue,
+    });
+    if (result.nextId === null) throw new Error("expected a next row");
+    const next = readTaskRow(db, result.nextId);
+    expect(next?.series_id).toBe(otherId);
+    expect(next?.blocked_by_ids).toEqual([]);
+    expect(next?.after_ids).toEqual([]);
+    expect(next?.sort_order).toBeNull();
+    expect(next?.body).toBe("Two pills\n");
+    expect(next?.previous_id).toBe(taskId);
+    db.close();
+  });
+
+  it("untick clears completed and tombstones an untouched successor", () => {
+    const { db, clock } = seedRepeat();
+    const ticked = tickTask(db, clock, taskId, {
+      at: "2026-12-09T18:31:00",
+      nextDue,
+    });
+    if (ticked.nextId === null) throw new Error("expected a next row");
+    const unticked = untickTask(db, clock, taskId, { nextDue });
+    expect(unticked).toEqual({
+      changed: true,
+      removedId: ticked.nextId,
+      keptId: null,
+    });
+    expect(readTaskRow(db, taskId)?.completed).toBeNull();
+    expect(readTaskRow(db, ticked.nextId)?.deleted).toBe(true);
+    expect(
+      pendingChanges(db).some(
+        (record) =>
+          record.row === ticked.nextId &&
+          record.column === "deleted" &&
+          record.value === true,
+      ),
+    ).toBe(true);
+    db.close();
+  });
+
+  it("untick keeps an edited successor and a later tick leaves it alone", () => {
+    const { db, clock } = seedRepeat();
+    const ticked = tickTask(db, clock, taskId, {
+      at: "2026-12-09T18:31:00",
+      nextDue,
+    });
+    if (ticked.nextId === null) throw new Error("expected a next row");
+    writeCells(db, clock, "tasks", ticked.nextId, {
+      title: "Take supplements and vitamin D",
+    });
+    const unticked = untickTask(db, clock, taskId, { nextDue });
+    expect(unticked).toEqual({
+      changed: true,
+      removedId: null,
+      keptId: ticked.nextId,
+    });
+    const successor = readTaskRow(db, ticked.nextId);
+    expect(successor?.deleted).toBe(false);
+    expect(successor?.title).toBe("Take supplements and vitamin D");
+    expect(readTaskRow(db, taskId)?.completed).toBeNull();
+    const reticked = tickTask(db, clock, taskId, {
+      at: "2026-12-09T18:32:00",
+      nextDue,
+    });
+    expect(reticked.nextId).toBe(ticked.nextId);
+    expect(readTaskRow(db, ticked.nextId)?.title).toBe(
+      "Take supplements and vitamin D",
+    );
+    db.close();
+  });
+
+  it("untick returns a deed to active", () => {
+    const { db, clock } = testDb();
+    writeCells(db, clock, "tasks", taskId, {
+      kind: "deeds",
+      name: "Meditate",
+      created: "2026-12-01",
+      completed: "2026-12-09T18:31:00",
+      status: "done",
+      deleted: false,
+    });
+    const unticked = untickTask(db, clock, taskId);
+    expect(unticked.changed).toBe(true);
+    expect(unticked.removedId).toBeNull();
+    expect(unticked.keptId).toBeNull();
+    expect(readTaskRow(db, taskId)?.completed).toBeNull();
+    expect(readTaskRow(db, taskId)?.status).toBe("active");
+    db.close();
+  });
+
+  it("untick writes nothing when the task is already open", () => {
+    const { db, clock } = seedRepeat();
+    const before = pendingChanges(db).length;
+    expect(untickTask(db, clock, taskId)).toEqual({
+      changed: false,
+      removedId: null,
+      keptId: null,
+    });
+    expect(pendingChanges(db)).toHaveLength(before);
+    db.close();
+  });
+});
+
 describe("next repeat row id", () => {
   it("derives from the task id and the next due, as the spike did", () => {
     const due = "2026-12-10T18:30";
@@ -425,8 +598,8 @@ describe("replay and compaction helpers", () => {
       value: "tasks",
       node: "phone",
     };
-    recordPush(central, [change], { now: () => base });
-    recordPush(central, [change], { now: () => base });
+    expect(recordPush(central, [change], { now: () => base }).accepted).toBe(1);
+    expect(recordPush(central, [change], { now: () => base }).accepted).toBe(0);
     expect(
       central.get<{ n: number }>("SELECT COUNT(*) AS n FROM changes")?.n,
     ).toBe(1);

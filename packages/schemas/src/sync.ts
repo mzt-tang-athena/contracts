@@ -158,9 +158,9 @@ export class Clock {
     return formatStamp({ ms: this.ms, counter: this.counter, node: this.node });
   }
 
-  /** Move past a remote stamp, refusing one far ahead of this clock. */
+  /** Move past a remote stamp, refusing one far ahead of the corrected clock. */
   seen(remote: Stamp): void {
-    checkStampAhead(remote, this.now());
+    checkStampAhead(remote, this.now() + this.offsetMs);
     const parts = parseStamp(remote);
     if (
       parts.ms > this.ms ||
@@ -355,6 +355,51 @@ export type TickOptions = {
 
 export type TickResult = { changed: boolean; nextId: RowId | null };
 
+function successorFields(
+  task: TaskRow,
+  id: RowId,
+  nextDue: DateOrDatetime,
+  created: DateOrDatetime,
+): TaskRowPatch {
+  return {
+    kind: task.kind,
+    name: `${task.title ?? task.name} ${nextDue.slice(0, 10)}`,
+    title: task.title ?? task.name,
+    created,
+    due: nextDue,
+    recurrence: task.recurrence,
+    previous_id: id,
+    reminders: task.reminders,
+    list_id: task.list_id,
+    alert_weight: task.alert_weight,
+    status: task.status,
+    series_id: task.series_id,
+    body: task.body,
+    extra: task.extra,
+    deleted: false,
+  };
+}
+
+function isUntouchedSuccessor(
+  task: TaskRow,
+  id: RowId,
+  nextDue: DateOrDatetime,
+  successor: TaskRow,
+): boolean {
+  if (successor.completed !== null || successor.deleted) return false;
+  if (
+    successor.blocked_by_ids.length > 0 ||
+    successor.after_ids.length > 0 ||
+    successor.sort_order !== null
+  ) {
+    return false;
+  }
+  const expected = successorFields(task, id, nextDue, successor.created);
+  return (Object.keys(expected) as (keyof TaskRowPatch)[]).every(
+    (key) => JSON.stringify(successor[key]) === JSON.stringify(expected[key]),
+  );
+}
+
 /** Complete a task and, for a repeat, create its next row in one transaction. */
 export function tickTask(
   db: Db,
@@ -371,26 +416,67 @@ export function tickTask(
     let nextId: RowId | null = null;
     if (task.recurrence !== null && nextDue !== null) {
       nextId = nextRepeatId(id, nextDue);
-      writeCellsIn(db, clock, "tasks", nextId, {
-        kind: task.kind,
-        name: `${task.title ?? task.name} ${nextDue.slice(0, 10)}`,
-        title: task.title ?? task.name,
-        created: at,
-        due: nextDue,
-        recurrence: task.recurrence,
-        previous_id: id,
-        reminders: task.reminders,
-        list_id: task.list_id,
-        alert_weight: task.alert_weight,
-        body: task.body,
-        extra: task.extra,
-        deleted: false,
-      });
+      const existing = readTaskRow(db, nextId);
+      if (existing === null || existing.deleted) {
+        writeCellsIn(
+          db,
+          clock,
+          "tasks",
+          nextId,
+          successorFields(task, id, nextDue, at),
+        );
+      }
       hook?.("after-next");
     }
     writeCellsIn(db, clock, "tasks", id, { completed: at });
     hook?.("after-complete");
     return { changed: true, nextId };
+  });
+}
+
+export type UntickOptions = {
+  nextDue?: DateOrDatetime | null;
+};
+
+export type UntickResult = {
+  changed: boolean;
+  removedId: RowId | null;
+  keptId: RowId | null;
+};
+
+/** Reopen a task and drop an untouched next row, as the app does. */
+export function untickTask(
+  db: Db,
+  clock: Clock,
+  id: RowId,
+  options: UntickOptions = {},
+): UntickResult {
+  const { nextDue = null } = options;
+  return db.transaction(() => {
+    const task = readTaskRow(db, id);
+    if (task === null || task.completed === null) {
+      return { changed: false, removedId: null, keptId: null };
+    }
+    const patch: TaskRowPatch = { completed: null };
+    if (task.kind === "deeds" && task.status !== "active") {
+      patch.status = "active";
+    }
+    writeCellsIn(db, clock, "tasks", id, patch);
+    let removedId: RowId | null = null;
+    let keptId: RowId | null = null;
+    if (task.recurrence !== null && nextDue !== null) {
+      const nextId = nextRepeatId(id, nextDue);
+      const successor = readTaskRow(db, nextId);
+      if (successor !== null && !successor.deleted) {
+        if (isUntouchedSuccessor(task, id, nextDue, successor)) {
+          writeCellsIn(db, clock, "tasks", nextId, { deleted: true });
+          removedId = nextId;
+        } else {
+          keptId = nextId;
+        }
+      }
+    }
+    return { changed: true, removedId, keptId };
   });
 }
 
@@ -504,21 +590,32 @@ export function recordPush(
 ): { accepted: number; seq: number } {
   const now = options.now ?? Date.now;
   for (const record of changes) checkStampAhead(record.stamp, now());
+  let accepted = 0;
   db.transaction(() => {
     for (const record of changes) {
-      db.run(
-        "INSERT OR IGNORE INTO changes(stamp,tbl,row,col,val,node) VALUES(?,?,?,?,?,?)",
+      const stored = db.get<{ seq: number }>(
+        "SELECT seq FROM changes WHERE stamp=? AND tbl=? AND row=? AND col=?",
         record.stamp,
         record.table,
         record.row,
         record.column,
-        JSON.stringify(record.value),
-        record.node,
       );
+      if (stored === undefined) {
+        db.run(
+          "INSERT INTO changes(stamp,tbl,row,col,val,node) VALUES(?,?,?,?,?,?)",
+          record.stamp,
+          record.table,
+          record.row,
+          record.column,
+          JSON.stringify(record.value),
+          record.node,
+        );
+        accepted++;
+      }
       applyCell(db, record);
     }
   });
-  return { accepted: changes.length, seq: maxSeq(db) };
+  return { accepted, seq: maxSeq(db) };
 }
 
 /** The athena side of a pull: the feed after `since`, excluding `node`. */

@@ -33,7 +33,8 @@ SQLite. The app and the athena server share this copy.
 
 - `Db` is the port: `run`, `get`, `all` and `transaction`.
 - `migrate` and `migrateCentral` create the tables.
-- `applyCell`, `writeCells` and `tickTask` write cells and rows.
+- `applyCell`, `writeCells`, `tickTask` and `untickTask` write cells
+  and rows.
 - `Clock` orders changes, guards a far-future stamp and holds the
   offset to athena's clock.
 - `recordPush`, `centralChangesSince` and `compactChanges` serve the
@@ -44,8 +45,9 @@ SQLite. The app and the athena server share this copy.
   the wire batch schemas.
 - `@mzt-tang-athena/schemas/sqlite` exports `openSqlite` for Node.
 
-ADR `docs/adr/20261214-task-sync-core.md` records the guard and
-offset rules. `VOCABULARY.md` maps each row column to its property.
+ADR `docs/adr/20261214-task-sync-core.md` records the guard, offset,
+successor and untick rules. `VOCABULARY.md` maps each row column to
+its property.
 
 ## Notes for consumers
 

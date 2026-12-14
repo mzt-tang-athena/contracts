@@ -41,10 +41,10 @@ Contracts PR 34 ships the sync core in `@mzt-tang-athena/schemas`
 
 - `Db` port, DDL and migrations for task, list, clock and log tables,
   plus the central change feed.
-- `applyCell`, `writeCells`, `tickTask`, `nextRepeatId` and the pure
-  `cellRuleError` cross-column rules.
-- `Clock` with the one-day guard and the offset learned from sync
-  `now`, kept in `meta`.
+- `applyCell`, `writeCells`, `tickTask`, `untickTask`, `nextRepeatId`
+  and the pure `cellRuleError` cross-column rules.
+- `Clock` with the one-day guard over the corrected clock and the
+  offset learned from sync `now`, kept in `meta`.
 - Push and pull wire schemas. Local and central helpers:
   `pendingChanges`, `markPushed`, `applyPushResponse`, `applyPull`,
   `recordPush`, `centralChangesSince` and `compactChanges`.
@@ -52,8 +52,10 @@ Contracts PR 34 ships the sync core in `@mzt-tang-athena/schemas`
 - `TaskRow` is a discriminated union on `kind`. README install
   example updated. Live-vault test fails on a quest or series.
 - Tests on `node:sqlite`: seven merge scenarios, kill test, replay,
-  guard, offset and a link before its target.
-- ADR `20261214-task-sync-core` records the guard and offset rules.
+  guard, offset, slow clock, tick and untick successors, and a link
+  before its target.
+- ADR `20261214-task-sync-core` records the guard, offset, successor
+  and untick rules.
 
 Next tickets: `task-import-and-export` reuses `taskRowFromNote` and
 `writeCells`. `athena-tasks-server` reuses `openSqlite`, `migrateCentral`,
