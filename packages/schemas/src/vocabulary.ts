@@ -80,10 +80,10 @@ export type AlertWeight = (typeof alertWeights)[number];
  * ("backlog") exist in older notes and are wrapped; the app's write
  * path canonicalizes them.
  */
-const statusValues = ["backlog", "active", "done", "dropped", "someday"] as const;
+export const deedStatuses = ["backlog", "active", "done", "dropped", "someday"] as const;
 
 function wrapStatus(raw: unknown): unknown {
-  return typeof raw === "string" && (statusValues as readonly string[]).includes(raw)
+  return typeof raw === "string" && (deedStatuses as readonly string[]).includes(raw)
     ? `[[${raw}]]`
     : raw;
 }
