@@ -54,7 +54,9 @@ a deed note as a task with a status, and drops the deed schema.
 adds the `Agents/` folder rule to that command. `v0.6.0` adds the three
 kinds the operator writes: notes, references and waypoints. `v0.7.0`
 names a work note by its kind: tasks, deeds, quests and series share
-one union, and `Dock/` holds them all.
+one union, and `Dock/` holds them all. `v0.8.0` adds the row and
+change schemas for tasks and lists in SQLite. It adds the stamp format
+and the note to row mapping.
 
 ## Vault check
 
@@ -147,11 +149,11 @@ agree, then publishes.
 
 | Package | Tag |
 | --- | --- |
-| `schemas` | `v0.7.0` |
+| `schemas` | `v0.8.0` |
 | `browser-driver` | `browser-driver-v0.1.0` |
 | `vale-rules` | `vale-rules-v0.1.0` |
 
 ```sh
-git tag v0.7.0
-git push origin v0.7.0
+git tag v0.8.0
+git push origin v0.8.0
 ```

@@ -182,6 +182,91 @@ old `lists` property reads its first link.
 A list needs no other metadata yet. List notes earn properties of their
 own (pinned order, icon, a waypoint) only when a feature asks for them.
 
+## Rows and changes
+
+Tasks, deeds and lists also live as rows in SQLite, per ADR
+`20261214-task-row-shape`. The Zod models are in `src/rows.ts`. The
+mapping from a note to a row, and back, is in `src/row-mapping.ts`. A
+row holds one column per property below. Quests and series have no row
+yet.
+
+A row id is 20 lowercase hex digits and means nothing. A link column
+holds the row id of its target, never a name.
+
+### Task rows
+
+One table, `tasks`, holds tasks and deeds. A deed is a row with
+`kind` `deeds` and a `status`.
+
+| Column | Property | Form | Absent means |
+|---|---|---|---|
+| `id` | none | row id | never absent |
+| `kind` | `kind` | `tasks` or `deeds`, bare | never absent |
+| `name` | the file name | text, no `.md` | never absent |
+| `title` | `title` | text | `null` |
+| `created` | `created` | date or datetime | never absent |
+| `due` | `due` | date or datetime | `null` |
+| `completed` | `completed` | date or datetime | `null`, open |
+| `recurrence` | `recurrence` | RRULE text | `null`, one-off |
+| `previous_id` | `recurrence previous` | row id | `null` |
+| `reminders` | `reminders` | list of datetimes | `[]` |
+| `list_id` | `list`, or the first `lists` | row id | `null`, Main |
+| `sort_order` | `order` | integer | `null` |
+| `alert_weight` | `alert weight` | `harsh` or `quiet` | `null`, reads quiet |
+| `status` | `status` | `backlog`, `active`, `done`, `dropped`, `someday`, bare | `null` on a task |
+| `series_id` | `series` | row id | `null` |
+| `blocked_by_ids` | `blocked by` | list of row ids | `[]` |
+| `after_ids` | `after` | list of row ids | `[]` |
+| `body` | the text below the frontmatter | text, bytes as written | `""` |
+| `extra` | every other property | object of text, text list or `null` | `{}` |
+| `deleted` | none | `true` or `false` | `false` |
+
+- A row with `kind` `deeds` needs a `status`. A task row has none.
+- `status` holds the bare word. The note holds `"[[active]]"`.
+- `kind` holds the bare word. The note holds `"[[tasks]]"`.
+- A write sets `alert_weight` only for a note that names one. An
+  unreadable value reads `quiet`.
+- `extra` keeps `tags`, `categories`, `parent deed`, `repo` and any
+  property a plugin adds, as the parser read them.
+- A link whose target is not a row stays in `extra`, under the key
+  `_unresolved ` plus the property: `_unresolved recurrence previous`.
+  The value is the target's name, or a list of names for `blocked by`
+  and `after`. The export puts the link back.
+- An old `lists` property folds into `list_id` and drops, as in a task
+  note.
+- `deleted` is the tombstone. A later change to `false` restores.
+
+### List rows
+
+One table, `lists`.
+
+| Column | Property | Form | Absent means |
+|---|---|---|---|
+| `id` | none | row id | never absent |
+| `name` | the file name | text, no `.md` | never absent |
+| `created` | `created` | date | never absent |
+| `body` | the text below the frontmatter | text | `""` |
+| `extra` | every other property | as in task rows | `{}` |
+| `deleted` | none | `true` or `false` | `false` |
+
+### Changes
+
+A change sets one column of one row.
+
+| Field | Form |
+|---|---|
+| `stamp` | `1765700000000-000a-phone` |
+| `table` | `tasks` or `lists` |
+| `row` | row id |
+| `column` | a column above, never `id` |
+| `value` | JSON in the column's form; `null` clears a nullable column |
+| `node` | the node id inside the stamp |
+
+A stamp is 13 digits of milliseconds, 4 lowercase hex digits of
+counter, and the node id, joined by hyphens. A node id is lowercase
+letters, digits and hyphens, 32 at most. Stamps sort as text. A cell
+takes a change only when the stamp is larger than the cell's own.
+
 ## Agent notes
 
 One file per note in `Agents/`. An agent note holds what an agent
