@@ -11,6 +11,7 @@ import {
   taskNoteValues,
   taskRowFromNote,
   unresolvedPrefix,
+  workKinds,
   type ListRow,
   type NoteValues,
   type RowId,
@@ -311,7 +312,7 @@ function liveFiles(): File[] {
       const path = `${folder}/${entry}`;
       const text = readFileSync(join(dir, entry), "utf8");
       const kind = bare(parseFrontmatter(entry, text).values.kind);
-      if (["tasks", "deeds", "lists"].includes(kind)) files.push({ path, text });
+      if ([...workKinds, "lists"].includes(kind)) files.push({ path, text });
     }
   }
   return files;
