@@ -3,7 +3,7 @@ title: Quests and series get rows
 created: 2026-12-15
 priority: high
 assignee: opencode
-pr: PRNUM
+pr: 36
 depends: [20261215-task-import-and-export]
 ---
 
