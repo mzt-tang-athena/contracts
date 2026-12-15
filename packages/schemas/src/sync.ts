@@ -353,7 +353,7 @@ export type SuccessorCells = {
 };
 
 export type TickOptions = {
-  parent: TaskRowPatch;
+  parent: TaskRowPatch & { completed: DateOrDatetime };
   successor?: SuccessorCells | null;
   hook?: (step: "after-next" | "after-complete") => void;
 };

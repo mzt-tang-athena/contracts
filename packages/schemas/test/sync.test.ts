@@ -34,6 +34,7 @@ import {
   type RowId,
   type SuccessorCells,
   type TaskRowPatch,
+  type TickOptions,
 } from "../src/index.js";
 import { openSqlite } from "../src/sqlite.js";
 import type { SqliteDb } from "../src/sqlite.js";
@@ -415,7 +416,7 @@ describe("tick and untick", () => {
     db: SqliteDb,
     clock: Clock,
     successor: SuccessorCells | null = successorFor(),
-    parent: TaskRowPatch = { completed: at },
+    parent: TickOptions["parent"] = { completed: at },
   ) {
     const result = tickTask(db, clock, taskId, { parent, successor });
     if (successor !== null && result.nextId === null) {
@@ -481,6 +482,12 @@ describe("tick and untick", () => {
     expect(result).toEqual({ changed: true, nextId: null });
     expect(db.all("SELECT id FROM tasks")).toHaveLength(1);
     db.close();
+  });
+
+  it("requires the parent to name the completed time", () => {
+    // @ts-expect-error a tick without `completed` does not compile
+    const options: TickOptions = { parent: { status: "done" } };
+    expect(options.parent).not.toHaveProperty("completed");
   });
 
   it("does nothing for a task that is already complete", () => {
