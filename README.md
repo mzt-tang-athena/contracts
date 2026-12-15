@@ -46,6 +46,18 @@ SQLite. The app and the athena server share this copy.
   the wire batch schemas.
 - `@mzt-tang-athena/schemas/sqlite` exports `openSqlite` for Node.
 
+## Task import and export
+
+The same package turns the vault into rows and rows into notes.
+
+- `planImport` and `importNotes` read note files by `kind` and write
+  rows through `writeCells`. They never write a note.
+- `exportNotes` renders live rows as notes with a `generated` marker.
+- `@mzt-tang-athena/schemas/vault` has the Node side: `readNoteFiles`
+  and `writeExport`. The main entry stays free of Node modules.
+
+ADR `docs/adr/20261215-import-row-ids.md` records the id rule.
+
 ADR `docs/adr/20261214-task-sync-core.md` records the guard, offset,
 successor and untick rules. `VOCABULARY.md` maps each row column to
 its property.
@@ -83,7 +95,9 @@ change schemas for tasks and lists in SQLite. It adds the stamp format
 and the note to row mapping. `v0.9.0` adds the sync core over a
 small `Db` port. It adds the clock, the guard, the offset, the wire
 batch and the SQL tables. The `node:sqlite` driver lives at
-`@mzt-tang-athena/schemas/sqlite`.
+`@mzt-tang-athena/schemas/sqlite`. `v0.10.0` adds the import of
+notes into rows and the export of rows to read only notes. Their Node
+side lives at `@mzt-tang-athena/schemas/vault`.
 
 ## Vault check
 

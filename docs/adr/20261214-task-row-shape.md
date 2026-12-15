@@ -83,3 +83,9 @@ property.
   link into `list_id`. This matches the task note schema.
 - A note of a kind with no row, such as a quest, fails the mapping.
   The import skips it and says so.
+
+## Amendment, 2026-12-15: import ids
+
+An imported row takes its id from the note's path, with one exception
+for a repeat's next note. This is the one place a file name feeds an id.
+ADR `20261215-import-row-ids` holds the rule and the reasons.
