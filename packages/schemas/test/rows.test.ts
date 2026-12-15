@@ -31,6 +31,7 @@ const task = {
   alert_weight: null,
   status: null,
   series_id: null,
+  makes: null,
   blocked_by_ids: [],
   after_ids: [],
   body: "",
@@ -130,8 +131,42 @@ describe("taskRow", () => {
     expect(taskRow.safeParse({ ...task, status: "active" }).success).toBe(false);
   });
 
-  it("refuses a kind with no row yet", () => {
-    expect(taskRow.safeParse({ ...task, kind: "quests" }).success).toBe(false);
+  it("takes a quest with a due date and a series with makes", () => {
+    const quest = { ...task, kind: "quests", due: "2026-12-10T19:00" };
+    expect(taskRow.safeParse(quest).success).toBe(true);
+    expect(taskRow.safeParse({ ...quest, due: "2026-12-10" }).success).toBe(true);
+    const series = { ...task, kind: "series", makes: "quests", recurrence: "FREQ=WEEKLY" };
+    expect(taskRow.safeParse(series).success).toBe(true);
+    expect(taskRow.safeParse({ ...series, makes: "tasks" }).success).toBe(true);
+  });
+
+  it("refuses a quest with no due date", () => {
+    const result = taskRow.safeParse({ ...task, kind: "quests" });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0].path).toEqual(["due"]);
+  });
+
+  it("refuses a series with no makes, a bad makes or a due date", () => {
+    const series = { ...task, kind: "series", makes: "tasks" };
+    expect(taskRow.safeParse({ ...series, makes: null }).success).toBe(false);
+    expect(taskRow.safeParse({ ...series, makes: "deeds" }).success).toBe(false);
+    expect(taskRow.safeParse({ ...series, due: "2026-12-10" }).success).toBe(false);
+  });
+
+  it("refuses makes on any kind but a series", () => {
+    expect(taskRow.safeParse({ ...task, makes: "tasks" }).success).toBe(false);
+    expect(
+      taskRow.safeParse({ ...task, kind: "quests", due: "2026-12-10", makes: "tasks" }).success,
+    ).toBe(false);
+  });
+
+  it("refuses a status on a quest and a series", () => {
+    expect(
+      taskRow.safeParse({ ...task, kind: "quests", due: "2026-12-10", status: "active" }).success,
+    ).toBe(false);
+    expect(
+      taskRow.safeParse({ ...task, kind: "series", makes: "tasks", status: "active" }).success,
+    ).toBe(false);
   });
 
   it("refuses a key no column carries", () => {
@@ -237,6 +272,7 @@ describe("change", () => {
       sort_order: 2,
       alert_weight: "harsh",
       series_id: other,
+      makes: null,
       blocked_by_ids: [other],
       after_ids: [other],
       body: "text\n",

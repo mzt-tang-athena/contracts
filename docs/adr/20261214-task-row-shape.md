@@ -89,3 +89,32 @@ property.
 An imported row takes its id from the note's path, with one exception
 for a repeat's next note. This is the one place a file name feeds an id.
 ADR `20261215-import-row-ids` holds the rule and the reasons.
+
+## Amendment, 2026-12-15: quests and series
+
+The app's screens read quests and series, so both get rows. This closes
+the gap the first decision left.
+
+- **One table.** A quest and a series are task rows, as a deed is.
+  A task's `series` link then resolves to the series row.
+- **A `makes` column.** A series row holds the kind it spawns, `tasks`
+  or `quests`. No other kind has one, and a series always does.
+- **A quest needs a `due`. A series has none.** The row union checks
+  both, as it checks a deed's status.
+- **A series keeps little.** Its columns hold `title`, `created`,
+  `recurrence`, `makes` and `completed`. The app ticks a series, so
+  `completed` has one owner, the column. Any other property stays
+  in `extra`, so the note comes back whole. That covers `list`,
+  `reminders` and `alert weight`: the editor hides them for a series,
+  so no column holds them yet.
+- **The column wins.** On export, `extra` never overrides a column the
+  kind owns, so a stale value in `extra` cannot show a ticked series.
+- **Migration 2.** A database made before this adds the column.
+- **Export.** A quest and a series write under `Tasks/`.
+
+We rejected a second table for series. A task links to its series by
+row id, and one table keeps that link a plain lookup.
+
+`ImportPlan` loses `skipped`, since no work kind lacks a row now.
+athena-infra reads `report.skipped` and must drop that read when it
+pins this version.

@@ -149,6 +149,7 @@ describe("planImport", () => {
 
   it("reads work notes by kind, in any folder", () => {
     expect(plan.tasks.map((row) => row.name).sort()).toEqual([
+      "Big quest",
       "Buy milk",
       "Learn Rust",
       "Old chain",
@@ -170,8 +171,8 @@ describe("planImport", () => {
     ]);
   });
 
-  it("skips a kind with no row and says so", () => {
-    expect(plan.skipped).toEqual([{ path: "Dock/Big quest.md", kind: "quests", errors: ["kind: quests has no row"] }]);
+  it("maps a quest to a row of its own kind", () => {
+    expect(task("Big quest")).toMatchObject({ kind: "quests", due: "2026-12-10T19:00", makes: null });
   });
 
   it("gives a note the hash of its path", () => {
@@ -255,11 +256,114 @@ describe("planImport", () => {
   });
 });
 
+describe("quests and series", () => {
+  const set: NoteFile[] = [
+    {
+      path: "Dock/Figure drawing.md",
+      text: note('kind: "[[series]]"', "created: 2026-12-01", 'makes: "[[quests]]"', "recurrence: FREQ=WEEKLY", "tags:\n  - art"),
+    },
+    {
+      path: "Dock/Figure drawing 2026-12-10.md",
+      text: note('kind: "[[quests]]"', "created: 2026-12-01", "due: 2026-12-10T19:00", 'series: "[[Figure drawing]]"'),
+    },
+    {
+      path: "Dock/Read.md",
+      text: note('kind: "[[series]]"', "created: 2026-12-02", 'makes: "[[tasks]]"'),
+    },
+    {
+      path: "Dock/Read 2026-12-11.md",
+      text: note('kind: "[[tasks]]"', "created: 2026-12-02", "due: 2026-12-11", 'series: "[[Read]]"'),
+    },
+  ];
+
+  it("imports both kinds and resolves a dated note's series", () => {
+    const plan = planImport(set);
+    expect(plan.failed).toEqual([]);
+    const byName = (name: string) => plan.tasks.find((row) => row.name === name)!;
+    expect(byName("Figure drawing")).toMatchObject({ kind: "series", makes: "quests" });
+    expect(byName("Figure drawing 2026-12-10")).toMatchObject({
+      kind: "quests",
+      series_id: byName("Figure drawing").id,
+    });
+    expect(byName("Read 2026-12-11").series_id).toBe(byName("Read").id);
+  });
+
+  it("loads them, reads them back and imports twice with no new cell", () => {
+    const { db, clock } = freshDb();
+    const report = importNotes(db, clock, set);
+    expect(report.load.created).toBe(4);
+    for (const row of planImport(set).tasks) expect(readTaskRow(db, row.id)).toEqual(row);
+    expect(importNotes(db, clock, [...set].reverse()).load).toEqual({ created: 0, kept: 4, cells: 0 });
+  });
+
+  it("exports them with the same names and the same values", () => {
+    const { db, clock } = freshDb();
+    importNotes(db, clock, set);
+    const result = exportNotes(db);
+    expect(result.skipped).toEqual([]);
+    expect(result.missingLinks).toEqual([]);
+    expect(result.notes.map((item) => item.path)).toEqual([
+      "Tasks/Figure drawing 2026-12-10.md",
+      "Tasks/Figure drawing.md",
+      "Tasks/Read 2026-12-11.md",
+      "Tasks/Read.md",
+    ]);
+    const seriesText = result.notes.find((item) => item.path === "Tasks/Figure drawing.md")!.text;
+    const values = parseFrontmatter("x.md", seriesText).values;
+    expect(values).toMatchObject({ kind: "[[series]]", makes: "[[quests]]", recurrence: "FREQ=WEEKLY", tags: ["art"] });
+    const questText = result.notes.find((item) => item.path === "Tasks/Figure drawing 2026-12-10.md")!.text;
+    expect(parseFrontmatter("x.md", questText).values.series).toBe("[[Figure drawing]]");
+    const back = planImport(result.notes);
+    expect(back.failed).toEqual([]);
+    const shape = (rows: TaskRow[]) =>
+      rows
+        .map((row) => [row.name, row.kind, row.makes, row.recurrence, row.due, row.extra])
+        .sort((x, y) => (String(x[0]) < String(y[0]) ? -1 : 1));
+    expect(shape(back.tasks)).toEqual(shape(planImport(set).tasks));
+    const named = (rows: TaskRow[], name: string) => rows.find((row) => row.name === name)!;
+    expect(named(back.tasks, "Read 2026-12-11").series_id).toBe(named(back.tasks, "Read").id);
+  });
+});
+
+describe("a series that is ticked", () => {
+  const series: NoteFile = {
+    path: "Dock/Read.md",
+    text: note('kind: "[[series]]"', "created: 2026-12-02", 'makes: "[[tasks]]"', "completed: 2026-12-05", "reminders:\n  - 2026-12-06T09:00", 'list: "[[Focus]]"'),
+  };
+  const focus = files.find((file) => file.path === "Dock/Focus.md")!;
+
+  it("owns completed in its column and keeps the other properties in extra", () => {
+    const row = planImport([series, focus]).tasks[0];
+    expect(row).toMatchObject({ completed: "2026-12-05", reminders: [], list_id: null });
+    expect(row.extra).toEqual({ reminders: ["2026-12-06T09:00"], list: "[[Focus]]" });
+    expect(row.extra.completed).toBeUndefined();
+  });
+
+  it("exports the column, so an unticked series no longer reads as done", () => {
+    const { db, clock } = freshDb();
+    importNotes(db, clock, [series, focus]);
+    const id = noteRowId("Dock/Read.md");
+    const read = () =>
+      parseFrontmatter("x.md", exportNotes(db).notes.find((item) => item.path === "Tasks/Read.md")!.text).values;
+    expect(read().completed).toBe("2026-12-05");
+    writeCells(db, clock, "tasks", id, { completed: null });
+    expect(read().completed).toBeUndefined();
+    writeCells(db, clock, "tasks", id, { completed: "2026-12-09" });
+    expect(read().completed).toBe("2026-12-09");
+    expect(read().list).toBe("[[Focus]]");
+  });
+
+  it("refuses a completed that is not a date", () => {
+    const bad = { ...series, text: note('kind: "[[series]]"', "created: 2026-12-02", 'makes: "[[tasks]]"', "completed: soon") };
+    expect(planImport([bad]).failed).toHaveLength(1);
+  });
+});
+
 describe("importNotes", () => {
   it("loads the plan's rows", () => {
     const { db, clock } = freshDb();
     const report = importNotes(db, clock, files);
-    expect(report).toMatchObject({ tasks: 8, lists: 1, load: { created: 9, kept: 0 } });
+    expect(report).toMatchObject({ tasks: 9, lists: 1, load: { created: 10, kept: 0 } });
     expect(report.failed).toHaveLength(3);
     const plan = planImport(files);
     for (const row of plan.tasks) expect(readTaskRow(db, row.id)).toEqual(row);
@@ -272,10 +376,10 @@ describe("importNotes", () => {
     const rows = rowsByName(db);
     const pending = pendingChanges(db).length;
     const second = importNotes(db, clock, [...files].reverse());
-    expect(second.load).toEqual({ created: 0, kept: 9, cells: 0 });
+    expect(second.load).toEqual({ created: 0, kept: 10, cells: 0 });
     expect(rowsByName(db)).toEqual(rows);
     expect(pendingChanges(db)).toHaveLength(pending);
-    expect(db.all("SELECT id FROM tasks")).toHaveLength(8);
+    expect(db.all("SELECT id FROM tasks")).toHaveLength(9);
   });
 
   it("merges an import into a database athena loaded on another run", () => {
@@ -293,7 +397,7 @@ describe("importNotes", () => {
     const id = noteRowId("Dock/Buy milk.md");
     writeCells(db, clock, "tasks", id, { title: "Buy oat milk" });
     const again = importNotes(db, clock, files);
-    expect(again.load).toEqual({ created: 0, kept: 9, cells: 0 });
+    expect(again.load).toEqual({ created: 0, kept: 10, cells: 0 });
     expect(readTaskRow(db, id)!.title).toBe("Buy oat milk");
   });
 
@@ -301,7 +405,7 @@ describe("importNotes", () => {
     const { db, clock } = freshDb();
     importNotes(db, clock, files);
     const more = [...files, { path: "Dock/New one.md", text: note('kind: "[[tasks]]"', "created: 2026-12-16") }];
-    expect(importNotes(db, clock, more).load).toMatchObject({ created: 1, kept: 9 });
+    expect(importNotes(db, clock, more).load).toMatchObject({ created: 1, kept: 10 });
   });
 
   it("finishes the rows a killed import left", () => {
@@ -309,7 +413,7 @@ describe("importNotes", () => {
     const plan = planImport(files);
     loadPlan(db, clock, { lists: plan.lists, tasks: plan.tasks.slice(0, 3) });
     const rest = importNotes(db, clock, files);
-    expect(rest.load).toMatchObject({ created: 5, kept: 4 });
+    expect(rest.load).toMatchObject({ created: 6, kept: 4 });
     expect(rowsByName(db)).toEqual(rowsByName(importedFresh()));
   });
 
@@ -341,7 +445,7 @@ describe("importNotes", () => {
   it("loadPlan alone takes a plan", () => {
     const { db, clock } = freshDb();
     const result = loadPlan(db, clock, planImport(files));
-    expect(result).toMatchObject({ created: 9, kept: 0 });
+    expect(result).toMatchObject({ created: 10, kept: 0 });
   });
 });
 
@@ -358,6 +462,7 @@ describe("exportNotes", () => {
     expect(result.notes.map((item) => item.path).sort()).toEqual([
       "Deeds/Learn Rust.md",
       "Deeds/Ship the app.md",
+      "Tasks/Big quest.md",
       "Tasks/Buy milk.md",
       "Tasks/Lists/Focus.md",
       "Tasks/Old chain.md",
@@ -445,6 +550,6 @@ describe("exportNotes", () => {
     const result = exportNotes(db);
     expect(result.skipped).toHaveLength(1);
     expect(result.skipped[0].reason).toMatch(/^unreadable/);
-    expect(result.notes).toHaveLength(9);
+    expect(result.notes).toHaveLength(10);
   });
 });
