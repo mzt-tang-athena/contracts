@@ -24,8 +24,6 @@ export type ImportPlan = {
   lists: ListRow[];
   /** A task, deed or list note that did not map, with the reasons. */
   failed: NoteIssue[];
-  /** A work note of a kind with no row yet, such as a quest. */
-  skipped: NoteIssue[];
   /** Notes of any other kind. They are not work notes. */
   ignored: number;
 };
@@ -38,8 +36,7 @@ export function noteRowId(path: string): RowId {
   return rowId.parse(sha1Hex(path).slice(0, 20));
 }
 
-const importKinds = new Set(["tasks", "deeds", "lists"]);
-const noRowKinds = new Set<string>(workKinds.filter((kind) => !importKinds.has(kind)));
+const importKinds = new Set<string>([...workKinds, "lists"]);
 
 type Candidate = {
   path: string;
@@ -109,8 +106,8 @@ function withFinalIds(tasks: TaskRow[]): TaskRow[] {
 }
 
 /**
- * Read every note by its `kind` and map the tasks, deeds and lists to
- * rows. The order of `files` does not matter. A second note with a name
+ * Read every note by its `kind` and map the tasks, deeds, quests, series
+ * and lists to rows. The order of `files` does not matter. A second note with a name
  * that another valid note holds fails, since a link cannot tell them
  * apart. Pass the whole vault: a link resolves only to a note in `files`,
  * and a link with no target in the batch stays in `extra`.
@@ -118,7 +115,6 @@ function withFinalIds(tasks: TaskRow[]): TaskRow[] {
 export function planImport(files: readonly NoteFile[]): ImportPlan {
   const sorted = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const failed: NoteIssue[] = [];
-  const skipped: NoteIssue[] = [];
   const usable: Candidate[] = [];
   const holders = new Map<string, string>();
   let ignored = 0;
@@ -127,10 +123,6 @@ export function planImport(files: readonly NoteFile[]): ImportPlan {
     const fileName = file.path.slice(file.path.lastIndexOf("/") + 1);
     const note = parseFrontmatter(fileName, file.text);
     const kind = noteKind(note.values);
-    if (noRowKinds.has(kind)) {
-      skipped.push({ path: file.path, kind, errors: [`kind: ${kind} has no row`] });
-      continue;
-    }
     if (!importKinds.has(kind)) {
       ignored++;
       continue;
@@ -167,7 +159,7 @@ export function planImport(files: readonly NoteFile[]): ImportPlan {
     else tasks.push(result.row as TaskRow);
   }
   failed.sort((a, b) => (a.path < b.path ? -1 : 1));
-  return { tasks: withFinalIds(tasks), lists, failed, skipped, ignored };
+  return { tasks: withFinalIds(tasks), lists, failed, ignored };
 }
 
 function isBlank(value: unknown): boolean {

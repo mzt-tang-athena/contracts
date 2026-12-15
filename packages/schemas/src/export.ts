@@ -11,10 +11,15 @@ import type { Db } from "./sync.js";
  * `./vault` writes the notes to a folder on Node.
  */
 
-/** Where each kind of copy goes. A deed keeps its folder; a list sits under tasks. */
+/**
+ * Where each kind of copy goes. A deed keeps its folder. A quest and a
+ * series sit with tasks, and a list sits under them.
+ */
 export const exportFolders = {
   tasks: "Tasks",
   deeds: "Deeds",
+  quests: "Tasks",
+  series: "Tasks",
   lists: "Tasks/Lists",
 } as const;
 

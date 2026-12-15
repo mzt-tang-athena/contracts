@@ -184,24 +184,23 @@ own (pinned order, icon, a waypoint) only when a feature asks for them.
 
 ## Rows and changes
 
-Tasks, deeds and lists also live as rows in SQLite, per ADR
-`20261214-task-row-shape`. The Zod models are in `src/rows.ts`. The
-mapping from a note to a row, and back, is in `src/row-mapping.ts`. A
-row holds one column per property below. Quests and series have no row
-yet.
+Tasks, deeds, quests, series and lists also live as rows in SQLite,
+per ADR `20261214-task-row-shape`. The Zod models are in `src/rows.ts`.
+The mapping from a note to a row, and back, is in `src/row-mapping.ts`.
+A row holds one column per property below.
 
 A row id is 20 lowercase hex digits and means nothing. A link column
 holds the row id of its target, never a name.
 
 ### Task rows
 
-One table, `tasks`, holds tasks and deeds. A deed is a row with
-`kind` `deeds` and a `status`.
+One table, `tasks`, holds every work kind. A deed is a row with
+`kind` `deeds` and a `status`. A quest and a series are rows too.
 
 | Column | Property | Form | Absent means |
 |---|---|---|---|
 | `id` | none | row id | never absent |
-| `kind` | `kind` | `tasks` or `deeds`, bare | never absent |
+| `kind` | `kind` | `tasks`, `deeds`, `quests` or `series`, bare | never absent |
 | `name` | the file name | text, no `.md` | never absent |
 | `title` | `title` | text | `null` |
 | `created` | `created` | date or datetime | never absent |
@@ -215,13 +214,19 @@ One table, `tasks`, holds tasks and deeds. A deed is a row with
 | `alert_weight` | `alert weight` | `harsh` or `quiet` | `null`, reads quiet |
 | `status` | `status` | `backlog`, `active`, `done`, `dropped`, `someday`, bare | `null` on a task |
 | `series_id` | `series` | row id | `null` |
+| `makes` | `makes` | `tasks` or `quests`, bare | `null`, only a series has it |
 | `blocked_by_ids` | `blocked by` | list of row ids | `[]` |
 | `after_ids` | `after` | list of row ids | `[]` |
 | `body` | the text below the frontmatter | text, bytes as written | `""` |
 | `extra` | every other property | object of text, text list or `null` | `{}` |
 | `deleted` | none | `true` or `false` | `false` |
 
-- A row with `kind` `deeds` needs a `status`. A task row has none.
+- A row with `kind` `deeds` needs a `status`. No other kind has one.
+- A `quests` row needs a `due`. A `series` row needs `makes` and has
+  no `due`.
+- A series row fills only `title`, `created`, `recurrence` and
+  `makes`. Its other properties stay in `extra`, as the parser read
+  them, so the note comes back whole.
 - `status` holds the bare word. The note holds `"[[active]]"`.
 - `kind` holds the bare word. The note holds `"[[tasks]]"`.
 - A write sets `alert_weight` only for a note that names one. An
@@ -270,9 +275,8 @@ takes a change only when the stamp is larger than the cell's own.
 ### Import and the markdown copy
 
 `planImport` reads note files by `kind`, in any folder, and never
-writes one. It maps tasks, deeds and lists.
+writes one. It maps tasks, deeds, quests, series and lists.
 
-- A quest or series has no row yet. It lands in `skipped`.
 - A note that fails lands in `failed`, with its reasons.
 - `readNoteFiles` in `./vault` leaves out `Templates/`, `90-Templates/`,
   `Archive/` and hidden folders.
@@ -293,6 +297,8 @@ writes one. It maps tasks, deeds and lists.
 |---|---|
 | a task | `Tasks/<name>.md` |
 | a deed | `Deeds/<name>.md` |
+| a quest | `Tasks/<name>.md` |
+| a series | `Tasks/<name>.md` |
 | a list | `Tasks/Lists/<name>.md` |
 
 - The file name is the row's `name`, so every wikilink resolves.

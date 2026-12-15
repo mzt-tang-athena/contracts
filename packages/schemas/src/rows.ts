@@ -74,8 +74,8 @@ export function compareStamps(a: Stamp, b: Stamp): -1 | 0 | 1 {
   return a === b ? 0 : a < b ? -1 : 1;
 }
 
-/** The kinds that have a row. Quests and series join with their ticket. */
-export const rowKinds = ["tasks", "deeds"] as const;
+/** The kinds that have a row. Every work kind lives in the task table. */
+export const rowKinds = ["tasks", "deeds", "quests", "series"] as const;
 export type RowKind = (typeof rowKinds)[number];
 
 /**
@@ -105,6 +105,8 @@ export const taskColumns = {
   alert_weight: z.enum(alertWeights).nullable(),
   status: z.enum(deedStatuses).nullable(),
   series_id: rowId.nullable(),
+  /** The kind a series spawns. Only a series has one. */
+  makes: z.enum(["tasks", "quests"]).nullable(),
   blocked_by_ids: z.array(rowId),
   after_ids: z.array(rowId),
   body: z.string(),
@@ -128,8 +130,9 @@ export const taskColumnNames = Object.keys(taskColumns) as TaskColumn[];
 export const listColumnNames = Object.keys(listColumns) as ListColumn[];
 
 /**
- * One task row. A deed is a task row with a status, per ADR 20261124.
- * The union makes a status on a task, and a deed without one, illegal.
+ * One task row. A deed, a quest and a series are task rows too, per ADRs
+ * 20261124 and 20261215. The union makes a status on a task, a quest
+ * with no date, and a series with no `makes`, illegal.
  */
 export const taskRow = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -137,12 +140,30 @@ export const taskRow = z.discriminatedUnion("kind", [
     ...taskColumns,
     kind: z.literal("tasks"),
     status: z.null(),
+    makes: z.null(),
   }),
   z.strictObject({
     id: rowId,
     ...taskColumns,
     kind: z.literal("deeds"),
     status: z.enum(deedStatuses),
+    makes: z.null(),
+  }),
+  z.strictObject({
+    id: rowId,
+    ...taskColumns,
+    kind: z.literal("quests"),
+    due: dateOrDatetime,
+    status: z.null(),
+    makes: z.null(),
+  }),
+  z.strictObject({
+    id: rowId,
+    ...taskColumns,
+    kind: z.literal("series"),
+    due: z.null(),
+    status: z.null(),
+    makes: z.enum(["tasks", "quests"]),
   }),
 ]);
 export type TaskRow = z.infer<typeof taskRow>;

@@ -32,7 +32,7 @@ function mapNotes(files: File[]) {
   const listIds = new Map<string, RowId>();
   for (const note of parsed) {
     if (note.kind === "lists") listIds.set(note.name, idOf(note.path));
-    else if (note.kind === "tasks" || note.kind === "deeds") taskIds.set(note.name, idOf(note.path));
+    else if (workKinds.includes(note.kind as never)) taskIds.set(note.name, idOf(note.path));
   }
   const ids = { task: (name: string) => taskIds.get(name), list: (name: string) => listIds.get(name) };
   const taskNames = new Map([...taskIds].map(([name, id]) => [id, name]));
@@ -234,16 +234,74 @@ describe("synthetic notes map to rows with no loss", () => {
   });
 });
 
-describe("notes that have no row", () => {
-  const map = (text: string) => taskRowFromNote("x.md", text, idOf("x"), { task: () => undefined, list: () => undefined });
+describe("quests and series", () => {
+  const map = (text: string, ids = { task: () => undefined, list: () => undefined }) =>
+    taskRowFromNote("x.md", text, idOf("x"), ids as never);
+  const series = note(
+    'kind: "[[series]]"',
+    "created: 2026-12-01",
+    "title: Figure drawing",
+    'makes: "[[quests]]"',
+    "recurrence: FREQ=WEEKLY",
+    'list: "[[Focus]]"',
+    "tags:\n  - art",
+  );
+  const quest = note(
+    'kind: "[[quests]]"',
+    "created: 2026-12-01",
+    "due: 2026-12-10T19:00",
+    "reminders:\n  - 2026-12-10T18:00",
+    'series: "[[Figure drawing]]"',
+    'list: "[[Focus]]"',
+  );
 
-  it("refuses a quest and a series for now", () => {
-    expect(map(note('kind: "[[quests]]"', "created: 2026-12-01", "due: 2026-12-10T19:00"))).toEqual({
-      ok: false,
-      errors: ["kind: quests has no row"],
+  it("maps a series to a row that holds only its title, rule and makes", () => {
+    const result = map(series);
+    expect(result.ok && result.row).toMatchObject({
+      kind: "series",
+      title: "Figure drawing",
+      makes: "quests",
+      recurrence: "FREQ=WEEKLY",
+      due: null,
+      status: null,
+      list_id: null,
+      extra: { list: "[[Focus]]", tags: ["art"] },
     });
-    expect(map(note('kind: "[[series]]"', "created: 2026-12-01", 'makes: "[[tasks]]"')).ok).toBe(false);
   });
+
+  it("maps a quest and links it to its series row", () => {
+    const seriesId = idOf("Dock/Figure drawing.md");
+    const result = map(quest, {
+      task: (name: string) => (name === "Figure drawing" ? seriesId : undefined),
+      list: () => undefined,
+    } as never);
+    expect(result.ok && result.row).toMatchObject({
+      kind: "quests",
+      due: "2026-12-10T19:00",
+      makes: null,
+      series_id: seriesId,
+      reminders: ["2026-12-10T18:00"],
+    });
+  });
+
+  it("gives a series and a quest back as the same values", () => {
+    for (const text of [series, quest]) {
+      const result = map(text);
+      if (!result.ok) throw new Error(result.errors.join("; "));
+      const back = taskNoteValues(result.row, { task: () => undefined, list: () => undefined });
+      const values = parseFrontmatter("x.md", text).values;
+      expect(same(back.values, expectedValues(values))).toBe(true);
+    }
+  });
+
+  it("refuses a quest with no due and a series with no makes", () => {
+    expect(map(note('kind: "[[quests]]"', "created: 2026-12-01")).ok).toBe(false);
+    expect(map(note('kind: "[[series]]"', "created: 2026-12-01")).ok).toBe(false);
+  });
+});
+
+describe("notes that fail", () => {
+  const map = (text: string) => taskRowFromNote("x.md", text, idOf("x"), { task: () => undefined, list: () => undefined });
 
   it("reports a note the vocabulary refuses", () => {
     expect(map(note('kind: "[[deeds]]"', "created: 2026-12-01")).ok).toBe(false);

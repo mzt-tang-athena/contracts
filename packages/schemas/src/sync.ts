@@ -82,6 +82,10 @@ const migrations: { version: number; statements: string[] }[] = [
       `CREATE INDEX IF NOT EXISTS log_unpushed ON log(pushed) WHERE pushed=0`,
     ],
   },
+  {
+    version: 2,
+    statements: [`ALTER TABLE tasks ADD COLUMN makes TEXT`],
+  },
 ];
 
 /** Create the local task, list, clock and log tables. Safe to run again. */
@@ -202,18 +206,20 @@ function columnSchema(table: ChangeTable, column: string): ZodType {
 export type CellRuleRow = {
   kind: TaskRow["kind"] | null;
   status: TaskRow["status"] | null;
+  makes?: TaskRow["makes"] | null;
 };
 
 /**
  * Cross-column rules a single-column change cannot express: a row's
- * kind is fixed, only a deed has a status, and a deed keeps one.
+ * kind is fixed, only a deed has a status, a deed keeps one, only a
+ * series has `makes`, and a series keeps it.
  * Returns the refusal message, or null when the change is allowed.
  */
 export function cellRuleError(
   table: ChangeTable,
   column: string,
   value: unknown,
-  current: CellRuleRow = { kind: null, status: null },
+  current: CellRuleRow = { kind: null, status: null, makes: null },
 ): string | null {
   if (table !== "tasks") return null;
   if (column === "kind" && current.kind !== null && value !== current.kind) {
@@ -227,6 +233,13 @@ export function cellRuleError(
   if (column === "status" && value === null && nextKind === "deeds") {
     return "a deed needs a status";
   }
+  const nextMakes = column === "makes" ? value : (current.makes ?? null);
+  if (nextMakes != null && nextKind !== "series") {
+    return "only a series has makes";
+  }
+  if (column === "makes" && value === null && nextKind === "series") {
+    return "a series needs makes";
+  }
   return null;
 }
 
@@ -238,6 +251,8 @@ function encodeValue(value: unknown): DbValue {
   throw new Error(`cell value is not JSON: ${String(value)}`);
 }
 
+const ruleColumns = new Set(["kind", "status", "makes"]);
+
 /** Apply one change if its stamp is later than the cell's stamp. */
 export function applyCell(db: Db, record: Change): boolean {
   columnSchema(record.table, record.column);
@@ -248,14 +263,15 @@ export function applyCell(db: Db, record: Change): boolean {
     record.column,
   );
   if (have !== undefined && have.stamp >= record.stamp) return false;
-  if (record.table === "tasks" && (record.column === "kind" || record.column === "status")) {
-    const row = db.get<{ kind: string | null; status: string | null }>(
-      "SELECT kind, status FROM tasks WHERE id=?",
+  if (record.table === "tasks" && ruleColumns.has(record.column)) {
+    const row = db.get<{ kind: string | null; status: string | null; makes: string | null }>(
+      "SELECT kind, status, makes FROM tasks WHERE id=?",
       record.row,
-    ) ?? { kind: null, status: null };
+    ) ?? { kind: null, status: null, makes: null };
     const refused = cellRuleError(record.table, record.column, record.value, {
       kind: row.kind as CellRuleRow["kind"],
       status: row.status as CellRuleRow["status"],
+      makes: row.makes as CellRuleRow["makes"],
     });
     if (refused !== null) throw new Error(refused);
   }
@@ -502,6 +518,7 @@ export function readTaskRow(db: Db, id: RowId): TaskRow | null {
     alert_weight: row.alert_weight ?? null,
     status: row.status ?? null,
     series_id: row.series_id ?? null,
+    makes: row.makes ?? null,
     blocked_by_ids: parseJson(row.blocked_by_ids, []),
     after_ids: parseJson(row.after_ids, []),
     body: typeof row.body === "string" ? row.body : "",

@@ -97,7 +97,9 @@ small `Db` port. It adds the clock, the guard, the offset, the wire
 batch and the SQL tables. The `node:sqlite` driver lives at
 `@mzt-tang-athena/schemas/sqlite`. `v0.10.0` adds the import of
 notes into rows and the export of rows to read only notes. Their Node
-side lives at `@mzt-tang-athena/schemas/vault`.
+side lives at `@mzt-tang-athena/schemas/vault`. `v0.11.0` gives quests
+and series rows, with a `makes` column. `ImportPlan` drops `skipped`,
+because every work kind now imports.
 
 ## Vault check
 

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -101,12 +102,63 @@ describe("cell rules", () => {
     ).toBe("only a deed has a status");
   });
 
+  it("refuses makes on any kind but a series", () => {
+    expect(cellRuleError("tasks", "makes", "tasks", task)).toBe("only a series has makes");
+    expect(cellRuleError("tasks", "makes", "quests", { kind: null, status: null })).toBe(
+      "only a series has makes",
+    );
+  });
+
+  it("allows makes on a series and refuses clearing it", () => {
+    const series = { kind: "series", status: null, makes: "tasks" } as const;
+    expect(cellRuleError("tasks", "makes", "quests", series)).toBeNull();
+    expect(cellRuleError("tasks", "makes", null, series)).toBe("a series needs makes");
+  });
+
+  it("refuses a kind that leaves an existing makes stranded", () => {
+    expect(
+      cellRuleError("tasks", "kind", "tasks", { kind: null, status: null, makes: "tasks" }),
+    ).toBe("only a series has makes");
+  });
+
   it("leaves list cells alone", () => {
     expect(cellRuleError("lists", "deleted", true)).toBeNull();
   });
 });
 
 describe("migrations", () => {
+  it("adds the makes column to a database made before it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "migrate-"));
+    dirs.push(dir);
+    const file = join(dir, "old.db");
+    const old = new DatabaseSync(file);
+    old.exec(`CREATE TABLE tasks(id TEXT PRIMARY KEY, kind TEXT, name TEXT, title TEXT,
+      created TEXT, due TEXT, completed TEXT, recurrence TEXT, previous_id TEXT,
+      reminders TEXT, list_id TEXT, sort_order INTEGER, alert_weight TEXT, status TEXT,
+      series_id TEXT, blocked_by_ids TEXT, after_ids TEXT, body TEXT, extra TEXT,
+      deleted INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE lists(id TEXT PRIMARY KEY, name TEXT, created TEXT, body TEXT, extra TEXT,
+      deleted INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE clock(tbl TEXT, row TEXT, col TEXT, stamp TEXT, PRIMARY KEY(tbl,row,col)) WITHOUT ROWID;
+      CREATE TABLE log(stamp TEXT, tbl TEXT, row TEXT, col TEXT, val TEXT, node TEXT,
+      pushed INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(stamp,tbl,row,col)) WITHOUT ROWID;
+      CREATE TABLE meta(k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID;
+      INSERT INTO meta VALUES('schema_version','1');
+      INSERT INTO tasks(id,kind,name,created,reminders,blocked_by_ids,after_ids,body,extra)
+      VALUES('${taskId}','tasks','Old row','2026-12-01','[]','[]','[]','','{}');`);
+    old.close();
+    const db = openSqlite(file);
+    expect(readTaskRow(db, taskId)).toMatchObject({ name: "Old row", makes: null });
+    writeCells(db, new Clock(db, "phone", { now: () => base }), "tasks", otherId, {
+      kind: "series",
+      name: "Reading",
+      created: "2026-12-01",
+      makes: "tasks",
+    });
+    expect(readTaskRow(db, otherId)).toMatchObject({ kind: "series", makes: "tasks" });
+    db.close();
+  });
+
   it("creates the tables and is safe to run again", () => {
     const db = openSqlite(":memory:");
     migrate(db);
@@ -331,6 +383,7 @@ describe("apply and write", () => {
       alert_weight: "harsh",
       status: "active",
       series_id: otherId,
+      makes: null,
       blocked_by_ids: [otherId],
       after_ids: [otherId],
       body: "Body\n",

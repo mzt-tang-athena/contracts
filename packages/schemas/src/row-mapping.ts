@@ -55,6 +55,16 @@ type WorkFields = {
   after: Nullish<string[]>;
 };
 
+/** A series note holds a title, a rule and what it makes. The rest is extra. */
+const carriedBySeries = new Set([
+  generatedProperty,
+  "kind",
+  "created",
+  "title",
+  "recurrence",
+  "makes",
+]);
+
 const carriedByColumns = new Set([
   generatedProperty,
   "kind",
@@ -132,9 +142,25 @@ function manyLinks(
   return found;
 }
 
+/** The fields of a parsed series note that the row reads. */
+type SeriesFields = {
+  title: Nullish<string>;
+  created: string;
+  recurrence: Nullish<string>;
+  makes: string;
+};
+
+function checkedRow(row: unknown): RowFromNote<TaskRow> {
+  const parsed = taskRow.safeParse(row);
+  return parsed.success
+    ? { ok: true, row: parsed.data }
+    : { ok: false, errors: issueLines(parsed.error.issues) };
+}
+
 /**
- * Map one task or deed note to its row. Quests and series have no row
- * yet, so they report an error.
+ * Map one task, deed, quest or series note to its row. A series keeps
+ * only its title, rule and `makes` in columns. Its other properties stay
+ * in `extra`, so a note that holds more still comes back whole.
  */
 export function taskRowFromNote(
   fileName: string,
@@ -146,14 +172,40 @@ export function taskRowFromNote(
   if (result.data == null || result.errors != null) {
     return { ok: false, errors: issueLines(result.errors?.issues ?? []) };
   }
-  const data = result.data as unknown as WorkFields;
-  const kind = bareName(data.kind);
+  const kind = bareName((result.data as { kind: string }).kind);
   if (!(rowKinds as readonly string[]).includes(kind)) {
     return { ok: false, errors: [`kind: ${kind} has no row`] };
   }
   const raw = result.note.values;
+  if (kind === "series") {
+    const series = result.data as unknown as SeriesFields;
+    return checkedRow({
+      id,
+      kind,
+      name: result.note.title,
+      title: series.title ?? null,
+      created: series.created,
+      due: null,
+      completed: null,
+      recurrence: series.recurrence ?? null,
+      previous_id: null,
+      reminders: [],
+      list_id: null,
+      sort_order: null,
+      alert_weight: null,
+      status: null,
+      series_id: null,
+      makes: bareName(series.makes),
+      blocked_by_ids: [],
+      after_ids: [],
+      body: result.note.body,
+      extra: unknownKeys(raw, carriedBySeries),
+      deleted: false,
+    });
+  }
+  const data = result.data as unknown as WorkFields;
   const extra = unknownKeys(raw, carriedByColumns);
-  const row = {
+  return checkedRow({
     id,
     kind,
     name: result.note.title,
@@ -174,17 +226,13 @@ export function taskRowFromNote(
     alert_weight: raw["alert weight"] == null ? null : data["alert weight"],
     status: kind === "deeds" ? bareName(data.status) : null,
     series_id: oneLink("series", data.series, ids.task, extra),
+    makes: null,
     blocked_by_ids: manyLinks("blocked by", data["blocked by"], ids.task, extra),
     after_ids: manyLinks("after", data.after, ids.task, extra),
     body: result.note.body,
     extra,
     deleted: false,
-  };
-  const parsed = taskRow.safeParse(row);
-  if (!parsed.success) {
-    return { ok: false, errors: issueLines(parsed.error.issues) };
-  }
-  return { ok: true, row: parsed.data };
+  });
 }
 
 /** Map one list note to its row. */
@@ -274,6 +322,7 @@ export function taskNoteValues(row: TaskRow, names: NoteNames): Rebuilt {
     oneLinkOut("recurrence previous", row.previous_id, names.task, row.extra),
   );
   put("series", oneLinkOut("series", row.series_id, names.task, row.extra));
+  put("makes", row.makes == null ? null : `[[${row.makes}]]`);
   put("list", oneLinkOut("list", row.list_id, names.list, row.extra));
   put("order", row.sort_order == null ? null : String(row.sort_order));
   put("alert weight", row.alert_weight);
