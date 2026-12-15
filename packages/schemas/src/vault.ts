@@ -100,6 +100,7 @@ export function writeExport(
   options: WriteOptions = {},
 ): WriteResult {
   const base = resolve(root);
+  mkdirSync(base, { recursive: true });
   const realBase = realpathSync(base);
   const target = (path: string) => {
     const full = resolve(base, path);

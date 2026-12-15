@@ -163,6 +163,12 @@ describe("writeExport", () => {
     expect(() => writeExport(dir, [{ path: "Tasks/../../escape.md", text: copy("x") }])).toThrow(/leaves the vault/);
   });
 
+  it("makes a root that does not exist yet", () => {
+    const dir = folder();
+    const result = writeExport(join(dir, "fresh"), notes);
+    expect(result.written).toHaveLength(3);
+  });
+
   it("leaves no temporary file", () => {
     const dir = folder();
     writeExport(dir, notes);

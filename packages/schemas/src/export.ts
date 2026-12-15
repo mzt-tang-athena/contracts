@@ -34,6 +34,7 @@ export type ExportResult = {
 
 function fileSafe(name: string): boolean {
   return (
+    name.length > 0 &&
     name === name.trim() &&
     !name.startsWith(".") &&
     !/[\p{Cc}/\\]/u.test(name)
