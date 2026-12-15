@@ -31,6 +31,8 @@ import {
   untickTask,
   writeCells,
   type Change,
+  type RowId,
+  type SuccessorCells,
   type TaskRowPatch,
 } from "../src/index.js";
 import { openSqlite } from "../src/sqlite.js";
@@ -375,6 +377,23 @@ describe("apply and write", () => {
 
 describe("tick and untick", () => {
   const nextDue = "2026-12-10T18:30";
+  const at = "2026-12-09T18:31:00";
+
+  function successorFor(patch: TaskRowPatch = {}): SuccessorCells {
+    return {
+      due: nextDue,
+      cells: {
+        kind: "tasks",
+        name: "Take supplements 2026-12-10",
+        title: "Take supplements",
+        created: at,
+        recurrence: "FREQ=DAILY",
+        previous_id: taskId,
+        reminders: [nextDue],
+        ...patch,
+      },
+    };
+  }
 
   function seedRepeat(patch: TaskRowPatch = {}): { db: SqliteDb; clock: Clock } {
     const { db, clock } = testDb();
@@ -385,65 +404,112 @@ describe("tick and untick", () => {
       created: "2026-12-01T09:00:00",
       due: "2026-12-09T18:30",
       recurrence: "FREQ=DAILY",
+      reminders: ["2026-12-09T18:30", "2026-12-09T08:00"],
       deleted: false,
       ...patch,
     });
     return { db, clock };
   }
 
-  it("copies status to a repeating deed successor that reads back", () => {
-    const { db, clock } = seedRepeat({ kind: "deeds", status: "active" });
-    const result = tickTask(db, clock, taskId, {
-      at: "2026-12-09T18:31:00",
-      nextDue,
-    });
+  function tick(
+    db: SqliteDb,
+    clock: Clock,
+    successor: SuccessorCells | null = successorFor(),
+    parent: TaskRowPatch = { completed: at },
+  ) {
+    const result = tickTask(db, clock, taskId, { parent, successor });
+    if (successor !== null && result.nextId === null) {
+      throw new Error("expected a next row");
+    }
+    return result;
+  }
+
+  it("writes the caller's successor cells, not the parent's", () => {
+    const { db, clock } = seedRepeat();
+    const result = tick(db, clock);
     expect(result.changed).toBe(true);
-    if (result.nextId === null) throw new Error("expected a next row");
-    const next = readTaskRow(db, result.nextId);
-    expect(next?.kind).toBe("deeds");
-    expect(next?.status).toBe("active");
+    expect(result.nextId).toBe(nextRepeatId(taskId, nextDue));
+    const next = readTaskRow(db, nextRepeatId(taskId, nextDue));
+    expect(next?.reminders).toEqual([nextDue]);
+    expect(next?.due).toBe(nextDue);
+    expect(next?.previous_id).toBe(taskId);
+    expect(next?.deleted).toBe(false);
     expect(next?.completed).toBeNull();
+    expect(readTaskRow(db, taskId)?.reminders).toEqual([
+      "2026-12-09T18:30",
+      "2026-12-09T08:00",
+    ]);
     db.close();
   });
 
-  it("copies series_id and leaves blocking and order off the successor", () => {
-    const { db, clock } = seedRepeat({
-      series_id: otherId,
-      blocked_by_ids: [otherId],
-      after_ids: [otherId],
-      sort_order: 5,
-      body: "Two pills\n",
+  it("writes the caller's parent cells in the same transaction", () => {
+    const { db, clock } = seedRepeat({ kind: "deeds", status: "active" });
+    tick(db, clock, successorFor({ kind: "tasks" }), {
+      completed: at,
+      status: "done",
     });
-    const result = tickTask(db, clock, taskId, {
-      at: "2026-12-09T18:31:00",
-      nextDue,
-    });
-    if (result.nextId === null) throw new Error("expected a next row");
-    const next = readTaskRow(db, result.nextId);
-    expect(next?.series_id).toBe(otherId);
-    expect(next?.blocked_by_ids).toEqual([]);
-    expect(next?.after_ids).toEqual([]);
-    expect(next?.sort_order).toBeNull();
-    expect(next?.body).toBe("Two pills\n");
-    expect(next?.previous_id).toBe(taskId);
+    const parent = readTaskRow(db, taskId);
+    expect(parent?.completed).toBe(at);
+    expect(parent?.status).toBe("done");
+    const next = readTaskRow(db, nextRepeatId(taskId, nextDue));
+    expect(next?.kind).toBe("tasks");
+    expect(next?.status).toBeNull();
+    db.close();
+  });
+
+  it("refuses a successor the row rules reject and writes nothing", () => {
+    const { db, clock } = seedRepeat();
+    const before = pendingChanges(db).length;
+    expect(() =>
+      tick(db, clock, successorFor({ kind: "tasks", status: "active" })),
+    ).toThrow("only a deed has a status");
+    expect(() =>
+      tick(db, clock, successorFor({ kind: "deeds" })),
+    ).toThrow();
+    expect(() =>
+      tick(db, clock, successorFor(), { completed: at, status: "done" }),
+    ).toThrow("only a deed has a status");
+    expect(pendingChanges(db)).toHaveLength(before);
+    expect(readTaskRow(db, taskId)?.completed).toBeNull();
+    expect(readTaskRow(db, nextRepeatId(taskId, nextDue))).toBeNull();
+    db.close();
+  });
+
+  it("ticks a plain task with no successor", () => {
+    const { db, clock } = seedRepeat();
+    const result = tick(db, clock, null);
+    expect(result).toEqual({ changed: true, nextId: null });
+    expect(db.all("SELECT id FROM tasks")).toHaveLength(1);
+    db.close();
+  });
+
+  it("does nothing for a task that is already complete", () => {
+    const { db, clock } = seedRepeat({ completed: at });
+    const before = pendingChanges(db).length;
+    expect(
+      tickTask(db, clock, taskId, {
+        parent: { completed: "2026-12-09T18:32:00" },
+        successor: successorFor(),
+      }),
+    ).toEqual({ changed: false, nextId: null });
+    expect(pendingChanges(db)).toHaveLength(before);
     db.close();
   });
 
   it("untick clears completed and tombstones an untouched successor", () => {
     const { db, clock } = seedRepeat();
-    const ticked = tickTask(db, clock, taskId, {
-      at: "2026-12-09T18:31:00",
+    const ticked = tick(db, clock);
+    const unticked = untickTask(db, clock, taskId, {
+      parent: { completed: null },
       nextDue,
     });
-    if (ticked.nextId === null) throw new Error("expected a next row");
-    const unticked = untickTask(db, clock, taskId, { nextDue });
     expect(unticked).toEqual({
       changed: true,
       removedId: ticked.nextId,
       keptId: null,
     });
     expect(readTaskRow(db, taskId)?.completed).toBeNull();
-    expect(readTaskRow(db, ticked.nextId)?.deleted).toBe(true);
+    expect(readTaskRow(db, ticked.nextId as RowId)?.deleted).toBe(true);
     expect(
       pendingChanges(db).some(
         (record) =>
@@ -455,38 +521,53 @@ describe("tick and untick", () => {
     db.close();
   });
 
-  it("untick keeps an edited successor and a later tick leaves it alone", () => {
+  it("untick keeps a successor stamped after the tick, even by an equal value", () => {
     const { db, clock } = seedRepeat();
-    const ticked = tickTask(db, clock, taskId, {
-      at: "2026-12-09T18:31:00",
+    const ticked = tick(db, clock);
+    writeCells(db, clock, "tasks", ticked.nextId as RowId, {
+      title: "Take supplements",
+    });
+    const unticked = untickTask(db, clock, taskId, {
+      parent: { completed: null },
       nextDue,
     });
-    if (ticked.nextId === null) throw new Error("expected a next row");
-    writeCells(db, clock, "tasks", ticked.nextId, {
-      title: "Take supplements and vitamin D",
-    });
-    const unticked = untickTask(db, clock, taskId, { nextDue });
     expect(unticked).toEqual({
       changed: true,
       removedId: null,
       keptId: ticked.nextId,
     });
-    const successor = readTaskRow(db, ticked.nextId);
-    expect(successor?.deleted).toBe(false);
-    expect(successor?.title).toBe("Take supplements and vitamin D");
+    expect(readTaskRow(db, ticked.nextId as RowId)?.deleted).toBe(false);
     expect(readTaskRow(db, taskId)?.completed).toBeNull();
-    const reticked = tickTask(db, clock, taskId, {
-      at: "2026-12-09T18:32:00",
-      nextDue,
+    db.close();
+  });
+
+  it("untick keeps an edited successor and a later tick leaves it alone", () => {
+    const { db, clock } = seedRepeat();
+    const ticked = tick(db, clock);
+    writeCells(db, clock, "tasks", ticked.nextId as RowId, {
+      title: "Take supplements and vitamin D",
+    });
+    untickTask(db, clock, taskId, { parent: { completed: null }, nextDue });
+    const reticked = tick(db, clock, successorFor(), {
+      completed: "2026-12-09T18:32:00",
     });
     expect(reticked.nextId).toBe(ticked.nextId);
-    expect(readTaskRow(db, ticked.nextId)?.title).toBe(
+    expect(readTaskRow(db, ticked.nextId as RowId)?.title).toBe(
       "Take supplements and vitamin D",
     );
     db.close();
   });
 
-  it("untick returns a deed to active", () => {
+  it("a tick after an untick brings back the tombstoned successor", () => {
+    const { db, clock } = seedRepeat();
+    const ticked = tick(db, clock);
+    untickTask(db, clock, taskId, { parent: { completed: null }, nextDue });
+    tick(db, clock, successorFor(), { completed: "2026-12-09T18:32:00" });
+    expect(readTaskRow(db, ticked.nextId as RowId)?.deleted).toBe(false);
+    db.close();
+  });
+
+  it("untick writes the caller's parent cells, such as a deed's status", () => {
     const { db, clock } = testDb();
     writeCells(db, clock, "tasks", taskId, {
       kind: "deeds",
@@ -496,10 +577,14 @@ describe("tick and untick", () => {
       status: "done",
       deleted: false,
     });
-    const unticked = untickTask(db, clock, taskId);
-    expect(unticked.changed).toBe(true);
-    expect(unticked.removedId).toBeNull();
-    expect(unticked.keptId).toBeNull();
+    const unticked = untickTask(db, clock, taskId, {
+      parent: { completed: null, status: "active" },
+    });
+    expect(unticked).toEqual({
+      changed: true,
+      removedId: null,
+      keptId: null,
+    });
     expect(readTaskRow(db, taskId)?.completed).toBeNull();
     expect(readTaskRow(db, taskId)?.status).toBe("active");
     db.close();
@@ -508,11 +593,9 @@ describe("tick and untick", () => {
   it("untick writes nothing when the task is already open", () => {
     const { db, clock } = seedRepeat();
     const before = pendingChanges(db).length;
-    expect(untickTask(db, clock, taskId)).toEqual({
-      changed: false,
-      removedId: null,
-      keptId: null,
-    });
+    expect(
+      untickTask(db, clock, taskId, { parent: { completed: null } }),
+    ).toEqual({ changed: false, removedId: null, keptId: null });
     expect(pendingChanges(db)).toHaveLength(before);
     db.close();
   });

@@ -347,94 +347,86 @@ export function nextRepeatId(taskId: RowId, nextDue: DateOrDatetime): RowId {
   return rowId.parse(sha1Hex(["next", id, due].join("|")).slice(0, 20));
 }
 
+export type SuccessorCells = {
+  due: DateOrDatetime;
+  cells: Omit<TaskRowPatch, "due" | "deleted">;
+};
+
 export type TickOptions = {
-  at: DateOrDatetime;
-  nextDue?: DateOrDatetime | null;
+  parent: TaskRowPatch;
+  successor?: SuccessorCells | null;
   hook?: (step: "after-next" | "after-complete") => void;
 };
 
 export type TickResult = { changed: boolean; nextId: RowId | null };
 
-function successorFields(
-  task: TaskRow,
-  id: RowId,
-  nextDue: DateOrDatetime,
-  created: DateOrDatetime,
-): TaskRowPatch {
-  return {
-    kind: task.kind,
-    name: `${task.title ?? task.name} ${nextDue.slice(0, 10)}`,
-    title: task.title ?? task.name,
-    created,
-    due: nextDue,
-    recurrence: task.recurrence,
-    previous_id: id,
-    reminders: task.reminders,
-    list_id: task.list_id,
-    alert_weight: task.alert_weight,
-    status: task.status,
-    series_id: task.series_id,
-    body: task.body,
-    extra: task.extra,
-    deleted: false,
-  };
-}
-
-function isUntouchedSuccessor(
-  task: TaskRow,
-  id: RowId,
-  nextDue: DateOrDatetime,
-  successor: TaskRow,
-): boolean {
-  if (successor.completed !== null || successor.deleted) return false;
-  if (
-    successor.blocked_by_ids.length > 0 ||
-    successor.after_ids.length > 0 ||
-    successor.sort_order !== null
-  ) {
-    return false;
-  }
-  const expected = successorFields(task, id, nextDue, successor.created);
-  return (Object.keys(expected) as (keyof TaskRowPatch)[]).every(
-    (key) => JSON.stringify(successor[key]) === JSON.stringify(expected[key]),
+function rowExists(db: Db, id: RowId): { deleted: boolean } | null {
+  const row = db.get<{ deleted: number | null }>(
+    "SELECT deleted FROM tasks WHERE id=?",
+    id,
   );
+  return row === undefined ? null : { deleted: row.deleted === 1 };
 }
 
-/** Complete a task and, for a repeat, create its next row in one transaction. */
+function cellStamp(db: Db, row: RowId, column: string): Stamp | null {
+  const have = db.get<{ stamp: string }>(
+    "SELECT stamp FROM clock WHERE tbl='tasks' AND row=? AND col=?",
+    row,
+    column,
+  );
+  return have === undefined ? null : (have.stamp as Stamp);
+}
+
+function stampedAfter(db: Db, row: RowId, stamp: Stamp): boolean {
+  const later = db.get<{ n: number }>(
+    "SELECT COUNT(*) AS n FROM clock WHERE tbl='tasks' AND row=? AND stamp>?",
+    row,
+    stamp,
+  );
+  return later !== undefined && later.n > 0;
+}
+
+/**
+ * Settle a task in one transaction: write the caller's parent cells and,
+ * for a repeat, the caller's successor cells. The core owns the
+ * successor id, the keep-an-existing-row rule and the row-rule check.
+ * It never computes what the next occurrence holds.
+ */
 export function tickTask(
   db: Db,
   clock: Clock,
   id: RowId,
   options: TickOptions,
 ): TickResult {
-  const { at, nextDue = null, hook } = options;
+  const { parent, successor = null, hook } = options;
   return db.transaction(() => {
     const task = readTaskRow(db, id);
     if (task === null || task.completed !== null) {
       return { changed: false, nextId: null };
     }
     let nextId: RowId | null = null;
-    if (task.recurrence !== null && nextDue !== null) {
-      nextId = nextRepeatId(id, nextDue);
-      const existing = readTaskRow(db, nextId);
+    if (successor !== null) {
+      nextId = nextRepeatId(id, successor.due);
+      const existing = rowExists(db, nextId);
       if (existing === null || existing.deleted) {
-        writeCellsIn(
-          db,
-          clock,
-          "tasks",
-          nextId,
-          successorFields(task, id, nextDue, at),
-        );
+        writeCellsIn(db, clock, "tasks", nextId, {
+          ...successor.cells,
+          due: successor.due,
+          deleted: false,
+        });
       }
       hook?.("after-next");
     }
-    writeCellsIn(db, clock, "tasks", id, { completed: at });
+    writeCellsIn(db, clock, "tasks", id, parent);
+    readTaskRow(db, id);
+    if (nextId !== null) readTaskRow(db, nextId);
     hook?.("after-complete");
     return { changed: true, nextId };
   });
 }
 
 export type UntickOptions = {
+  parent: TaskRowPatch & { completed: null };
   nextDue?: DateOrDatetime | null;
 };
 
@@ -444,31 +436,34 @@ export type UntickResult = {
   keptId: RowId | null;
 };
 
-/** Reopen a task and drop an untouched next row, as the app does. */
+/**
+ * Reopen a task with the caller's parent cells. A successor with no
+ * cell stamped after the tick's `completed` cell is tombstoned in the
+ * same transaction. Any later stamp, even one that wrote the same
+ * value, keeps it.
+ */
 export function untickTask(
   db: Db,
   clock: Clock,
   id: RowId,
-  options: UntickOptions = {},
+  options: UntickOptions,
 ): UntickResult {
-  const { nextDue = null } = options;
+  const { parent, nextDue = null } = options;
   return db.transaction(() => {
     const task = readTaskRow(db, id);
     if (task === null || task.completed === null) {
       return { changed: false, removedId: null, keptId: null };
     }
-    const patch: TaskRowPatch = { completed: null };
-    if (task.kind === "deeds" && task.status !== "active") {
-      patch.status = "active";
-    }
-    writeCellsIn(db, clock, "tasks", id, patch);
+    const tickStamp = cellStamp(db, id, "completed");
+    writeCellsIn(db, clock, "tasks", id, parent);
+    readTaskRow(db, id);
     let removedId: RowId | null = null;
     let keptId: RowId | null = null;
-    if (task.recurrence !== null && nextDue !== null) {
+    if (nextDue !== null) {
       const nextId = nextRepeatId(id, nextDue);
-      const successor = readTaskRow(db, nextId);
+      const successor = rowExists(db, nextId);
       if (successor !== null && !successor.deleted) {
-        if (isUntouchedSuccessor(task, id, nextDue, successor)) {
+        if (tickStamp !== null && !stampedAfter(db, nextId, tickStamp)) {
           writeCellsIn(db, clock, "tasks", nextId, { deleted: true });
           removedId = nextId;
         } else {

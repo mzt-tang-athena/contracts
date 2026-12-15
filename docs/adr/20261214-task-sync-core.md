@@ -31,15 +31,20 @@ free of Node modules.
   store as JSON text. `deleted` stores as 0 or 1.
 - **Next repeat id.** The id is the first 20 hex digits of SHA-1 of
   `next|<task id>|<next due>`. It needs no Node crypto module.
-- **Next due.** The core never parses a recurrence rule. The caller
-  passes the next due to `tickTask` and `untickTask`.
-- **Next repeat row.** It copies the fields the app's next note
-  holds, including kind, status and series. It leaves order,
-  blocked by and after empty. A later tick keeps an existing row,
-  so it does not overwrite an edit.
-- **Untick.** It clears `completed` and returns a deed to Active.
-  It tombstones the untouched next row, as the app deletes that
-  note. An edited or completed next row stays.
+- **Next repeat.** The core never computes a repeat's fields. The
+  caller passes the parent's cells and the successor's cells to
+  `tickTask`. The caller owns the app's rules for reminders,
+  recurrence, kind, status and a quest's moved due. The core owns one
+  transaction, the id, the keep rule and the row-rule check.
+- **Tick.** The id comes from the task id and the next due. An
+  existing successor stays untouched, so a replay does not overwrite an
+  edit. A tombstoned successor comes back with the caller's cells.
+  A change the row rules refuse rolls the whole tick back.
+- **Untick.** The caller passes the parent's cells, such as a deed's
+  status. The core tombstones the successor in the same transaction
+  when no successor cell has a stamp after the tick's `completed`
+  cell. It compares stamps, never values. An edit that writes the
+  same value still keeps the successor.
 - **Push count.** `accepted` counts the changes stored in the feed.
   A replayed push stores none, so it returns zero.
 - **Wire batch.** `pushRequest`, `pushResponse`, `pullRequest` and
@@ -55,6 +60,11 @@ free of Node modules.
   A measured gap at sync fixes any lag.
 - **A random id for the next repeat.** Two devices that tick one due
   day would make two rows.
+- **Compute the next repeat in the core.** It needs the app's
+  recurrence, quest and month-end rules, and a second copy drifts.
+  The first draft did this and got those rules wrong.
+- **Compare the successor's values with the parent.** An edit back to
+  the old value would look untouched. Stamps show every write.
 
 ## Consequences
 
@@ -66,3 +76,14 @@ free of Node modules.
   allows it.
 - A bad cross-column change fails the whole push or pull transaction.
   The sender must fix its data.
+- The app's ticket `repeats-on-the-db` supplies the successor cells
+  from the app's spawn rules. Until then the core and the app's rules
+  are separate copies.
+
+### Known limit
+
+- One device unticks offline while another edits the successor later.
+  The untick checks only the stamps on its own device, so it
+  tombstones the row. The edit stays in the feed and the row stays
+  hidden. The general rule holds: a tombstone hides the row whatever
+  edits follow.

@@ -17,8 +17,10 @@ import {
   recordPush,
   rowId,
   tickTask,
+  untickTask,
   writeCells,
   type RowId,
+  type SuccessorCells,
   type TaskRow,
   type TaskRowPatch,
 } from "../src/index.js";
@@ -151,6 +153,20 @@ function seed(
   return id;
 }
 
+function successorFor(parent: RowId, due: string): SuccessorCells {
+  return {
+    due,
+    cells: {
+      kind: "tasks",
+      name: `Take supplements ${due.slice(0, 10)}`,
+      title: "Take supplements",
+      created: "2026-12-09T18:31:00",
+      recurrence: "FREQ=DAILY",
+      previous_id: parent,
+    },
+  };
+}
+
 function allTasks(db: SqliteDb): TaskRow[] {
   return db
     .all<{ id: RowId }>("SELECT id FROM tasks ORDER BY name, id")
@@ -259,13 +275,13 @@ describe("the seven merge scenarios", () => {
     });
     world.real.v = T + 10 * SEC;
     const first = tickTask(world.phone.db, world.phone.clock, id, {
-      at: "2026-12-09T18:31:00",
-      nextDue: "2026-12-10T18:30",
+      parent: { completed: "2026-12-09T18:31:00" },
+      successor: successorFor(id, "2026-12-10T18:30"),
     });
     world.real.v = T + 20 * SEC;
     const second = tickTask(world.desk.db, world.desk.clock, id, {
-      at: "2026-12-09T18:32:00",
-      nextDue: "2026-12-10T18:30",
+      parent: { completed: "2026-12-09T18:32:00" },
+      successor: successorFor(id, "2026-12-10T18:30"),
     });
     expect(first.nextId).toBe(nextRepeatId(id, "2026-12-10T18:30"));
     expect(second.nextId).toBe(first.nextId);
@@ -290,13 +306,13 @@ describe("the seven merge scenarios", () => {
     });
     world.real.v = T + 30 * SEC;
     tickTask(world.phone.db, world.phone.clock, id2, {
-      at: "2026-12-09T18:31:00",
-      nextDue: "2026-12-10T18:30",
+      parent: { completed: "2026-12-09T18:31:00" },
+      successor: successorFor(id2, "2026-12-10T18:30"),
     });
     world.real.v = T + 40 * SEC;
     tickTask(world.desk.db, world.desk.clock, id2, {
-      at: "2026-12-09T18:32:00",
-      nextDue: "2026-12-11T18:30",
+      parent: { completed: "2026-12-09T18:32:00" },
+      successor: successorFor(id2, "2026-12-11T18:30"),
     });
     syncAll(world);
     const days = allTasks(world.phone.db)
@@ -372,6 +388,49 @@ describe("the seven merge scenarios", () => {
     expect(fields(reader.db, id)).toEqual(readerAfter);
     expect(pendingChanges(reader.db)).toEqual([]);
     reader.db.close();
+  });
+});
+
+describe("untick across devices", () => {
+  it("an untick tombstones the successor a later remote edit changed", () => {
+    const world = makeWorld("untick");
+    const id = rowId.parse("00000000000000000040");
+    seed(world, id, {
+      name: "Take supplements",
+      title: "Take supplements",
+      due: "2026-12-09T18:30",
+      recurrence: "FREQ=DAILY",
+    });
+    world.real.v = T + 10 * SEC;
+    const ticked = tickTask(world.phone.db, world.phone.clock, id, {
+      parent: { completed: "2026-12-09T18:31:00" },
+      successor: successorFor(id, "2026-12-10T18:30"),
+    });
+    syncAll(world);
+    const nextId = ticked.nextId as RowId;
+    world.real.v = T + 20 * SEC;
+    untickTask(world.phone.db, world.phone.clock, id, {
+      parent: { completed: null },
+      nextDue: "2026-12-10T18:30",
+    });
+    world.real.v = T + 30 * SEC;
+    writeCells(world.desk.db, world.desk.clock, "tasks", nextId, {
+      title: "Take supplements and vitamin D",
+    });
+    syncAll(world);
+    for (const db of [world.phone.db, world.desk.db, world.central]) {
+      expect(fields(db, nextId)).toMatchObject({
+        title: "Take supplements and vitamin D",
+        deleted: true,
+      });
+    }
+    expect(
+      world.central.get<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM changes WHERE row=? AND col='title' AND val=?",
+        nextId,
+        JSON.stringify("Take supplements and vitamin D"),
+      )?.n,
+    ).toBe(1);
   });
 });
 

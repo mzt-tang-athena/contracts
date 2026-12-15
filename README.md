@@ -33,8 +33,9 @@ SQLite. The app and the athena server share this copy.
 
 - `Db` is the port: `run`, `get`, `all` and `transaction`.
 - `migrate` and `migrateCentral` create the tables.
-- `applyCell`, `writeCells`, `tickTask` and `untickTask` write cells
-  and rows.
+- `applyCell` and `writeCells` write cells and rows.
+- `tickTask` and `untickTask` take the caller's parent and successor
+  cells. They never compute a repeat's fields.
 - `Clock` orders changes, guards a far-future stamp and holds the
   offset to athena's clock.
 - `recordPush`, `centralChangesSince` and `compactChanges` serve the
