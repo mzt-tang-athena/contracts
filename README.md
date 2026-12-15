@@ -26,6 +26,30 @@ GitHub Packages (ADR 0001).
 - `docs/adr/` - decision record
 - `tickets/` - the work queue; the rules live in `tickets/README.md`
 
+## Task sync core
+
+`@mzt-tang-athena/schemas` holds the merge rule for task rows in
+SQLite. The app and the athena server share this copy.
+
+- `Db` is the port: `run`, `get`, `all` and `transaction`.
+- `migrate` and `migrateCentral` create the tables.
+- `applyCell` and `writeCells` write cells and rows.
+- `tickTask` and `untickTask` take the caller's parent and successor
+  cells. They never compute a repeat's fields.
+- `Clock` orders changes, guards a far-future stamp and holds the
+  offset to athena's clock.
+- `recordPush`, `centralChangesSince` and `compactChanges` serve the
+  central feed.
+- `pendingChanges`, `markPushed`, `applyPushResponse` and `applyPull`
+  run the client side.
+- `pushRequest`, `pushResponse`, `pullRequest` and `pullResponse` are
+  the wire batch schemas.
+- `@mzt-tang-athena/schemas/sqlite` exports `openSqlite` for Node.
+
+ADR `docs/adr/20261214-task-sync-core.md` records the guard, offset,
+successor and untick rules. `VOCABULARY.md` maps each row column to
+its property.
+
 ## Notes for consumers
 
 Point the scope at GitHub Packages. GitHub Packages needs a token even
@@ -56,7 +80,10 @@ kinds the operator writes: notes, references and waypoints. `v0.7.0`
 names a work note by its kind: tasks, deeds, quests and series share
 one union, and `Dock/` holds them all. `v0.8.0` adds the row and
 change schemas for tasks and lists in SQLite. It adds the stamp format
-and the note to row mapping.
+and the note to row mapping. `v0.9.0` adds the sync core over a
+small `Db` port. It adds the clock, the guard, the offset, the wire
+batch and the SQL tables. The `node:sqlite` driver lives at
+`@mzt-tang-athena/schemas/sqlite`.
 
 ## Vault check
 
@@ -122,7 +149,7 @@ the publish workflow run, or publish by hand from a machine with a
 
 ```sh
 npm publish --workspace @mzt-tang-athena/schemas
-npm install @mzt-tang-athena/schemas@^0.7.0
+npm install @mzt-tang-athena/schemas@^0.9.0
 node_modules/.bin/vault-check --vault ~/vault/main
 ```
 
