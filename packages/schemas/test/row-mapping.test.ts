@@ -17,45 +17,11 @@ import {
   type RowId,
   type TaskRow,
 } from "../src/index.js";
+import { bare, expectedListValues, expectedValues, same } from "./note-fixtures.js";
 
 type File = { path: string; text: string };
 
 const idOf = (path: string): RowId => createHash("sha1").update(path).digest("hex").slice(0, 20);
-const bare = (value: unknown) =>
-  typeof value === "string" ? value.trim().replace(/^\[\[|\]\]$/g, "") : "";
-const link = (value: string) => (/^\[\[.*\]\]$/.test(value) ? value : `[[${value}]]`);
-const linkValue = (value: string | string[] | null) =>
-  value == null ? [] : (Array.isArray(value) ? value : [value]).map(link);
-
-const emptied = (value: unknown) => value == null || (Array.isArray(value) && value.length === 0);
-
-/** What a note's values read as once the documented normalizations apply. */
-function expectedValues(raw: NoteValues): NoteValues {
-  const out: NoteValues = {};
-  for (const [key, value] of Object.entries(raw)) {
-    if (key === "lists") continue;
-    if (key === "kind") out.kind = link(bare(value));
-    else if (key === "status") {
-      if (!emptied(value)) out.status = link(bare(value));
-    } else if (["list", "recurrence previous", "series"].includes(key)) {
-      if (!emptied(value)) out[key] = link(String(value));
-    } else if (["blocked by", "after"].includes(key)) {
-      if (!emptied(value)) out[key] = linkValue(value);
-    } else if (key === "reminders") {
-      if (!emptied(value)) out[key] = Array.isArray(value) ? value : [String(value)];
-    } else if (key === "alert weight") {
-      if (!emptied(value)) out[key] = value === "harsh" ? "harsh" : "quiet";
-    } else if (["created", "title", "due", "completed", "recurrence", "order"].includes(key)) {
-      if (!emptied(value)) out[key] = value;
-    } else out[key] = value;
-  }
-  const legacy = raw.lists;
-  if (out.list === undefined && !emptied(legacy)) {
-    out.list = link(String(Array.isArray(legacy) ? legacy[0] : legacy));
-  }
-  return out;
-}
-
 function mapNotes(files: File[]) {
   const parsed = files.map((file) => {
     const name = file.path.split("/").pop()!.replace(/\.md$/, "");
@@ -104,16 +70,6 @@ function mapNotes(files: File[]) {
     }
   }
   return { tasks, lists, failures, losses };
-}
-
-function expectedListValues(raw: NoteValues): NoteValues {
-  return { ...raw, kind: "[[lists]]" };
-}
-
-function same(a: NoteValues, b: NoteValues): boolean {
-  const norm = (values: NoteValues) =>
-    JSON.stringify(Object.entries(values).sort(([x], [y]) => (x < y ? -1 : 1)));
-  return norm(a) === norm(b);
 }
 
 const note = (...lines: string[]) => `---\n${lines.join("\n")}\n---\n`;

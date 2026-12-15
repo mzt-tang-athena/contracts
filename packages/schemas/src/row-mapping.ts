@@ -1,6 +1,7 @@
 import { parseFrontmatter } from "./frontmatter.js";
 import type { ParsedNote } from "./frontmatter.js";
 import { validateNote } from "./note.js";
+import { generatedProperty } from "./note-text.js";
 import { listFrontmatter, wikilinkTarget, workFrontmatter } from "./vocabulary.js";
 import type { Wikilink } from "./vocabulary.js";
 import { listRow, rowKinds, taskRow } from "./rows.js";
@@ -55,6 +56,7 @@ type WorkFields = {
 };
 
 const carriedByColumns = new Set([
+  generatedProperty,
   "kind",
   "created",
   "title",
@@ -83,6 +85,11 @@ function issueLines(
 
 function bareName(value: string | string[] | null | undefined): string {
   return typeof value === "string" ? value.trim().replace(/^\[\[|\]\]$/g, "") : "";
+}
+
+/** The bare kind of a note's values: `tasks`, `deeds`, `lists` and so on. */
+export function noteKind(values: NoteValues): string {
+  return bareName(values.kind);
 }
 
 function unknownKeys(values: NoteValues, carried: Set<string>): Extra {
@@ -196,7 +203,7 @@ export function listRowFromNote(
     name: note.title,
     created: checked.data.created,
     body: note.body,
-    extra: unknownKeys(note.values, new Set(["kind", "created"])),
+    extra: unknownKeys(note.values, new Set([generatedProperty, "kind", "created"])),
     deleted: false,
   });
   return row.success

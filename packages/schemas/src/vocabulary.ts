@@ -130,6 +130,8 @@ const requiredDate = (missing: string) =>
  * `blocked by`, because most of its links mean order.
  */
 const datedFields = {
+  /** Marks a read only copy that athena writes from the database. */
+  generated: z.string().nullish(),
   title: z.string().min(1).nullish(),
   /** Manual position inside its tab; missing sorts after ordered. */
   order: z.coerce.number().int().nullish(),
@@ -330,6 +332,7 @@ export const listFrontmatter = z
   .object({
     kind: wikilink.pipe(z.literal("[[lists]]")),
     created: isoDate,
+    generated: z.string().nullish(),
   })
   .loose();
 export type ListFrontmatter = z.infer<typeof listFrontmatter>;
