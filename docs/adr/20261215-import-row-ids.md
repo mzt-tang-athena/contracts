@@ -53,6 +53,8 @@ the import the id is opaque, so a later rename changes nothing.
 - A repeat's id depends on its predecessor and its due. Change that due
   in the notes and run the import again, and it adds a second row.
   The import runs once, at the move.
+- The import needs the whole vault. A link resolves only to a note in
+  the batch. Otherwise it stays in `extra` as a link with no target.
 - A moved note gets a new id. This only matters before the move.
 - An exported copy sits under `Tasks/` and `Deeds/`, so its path ids
   differ from the first import. Rebuilding the database from the copy

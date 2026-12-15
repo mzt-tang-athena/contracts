@@ -1,8 +1,10 @@
 import {
+  existsSync,
   lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -67,14 +69,16 @@ export type WriteResult = {
   unmarked: string[];
 };
 
-function readIfFile(path: string): string | null {
+type Existing = { kind: "none" } | { kind: "file"; text: string } | { kind: "other" };
+
+function look(path: string): Existing {
   let stat;
   try {
     stat = lstatSync(path);
   } catch {
-    return null;
+    return { kind: "none" };
   }
-  return stat.isFile() ? readFileSync(path, "utf8") : null;
+  return stat.isFile() ? { kind: "file", text: readFileSync(path, "utf8") } : { kind: "other" };
 }
 
 function writeAtomic(path: string, text: string): void {
@@ -96,18 +100,29 @@ export function writeExport(
   options: WriteOptions = {},
 ): WriteResult {
   const base = resolve(root);
+  const realBase = realpathSync(base);
   const target = (path: string) => {
     const full = resolve(base, path);
     if (!full.startsWith(base + sep)) throw new Error(`path leaves the vault: ${path}`);
+    let ancestor = dirname(full);
+    while (!existsSync(ancestor)) ancestor = dirname(ancestor);
+    const real = realpathSync(ancestor);
+    if (real !== realBase && !real.startsWith(realBase + sep)) {
+      throw new Error(`path leaves the vault through a link: ${path}`);
+    }
     return full;
   };
   const result: WriteResult = { written: [], unchanged: 0, removed: [], edited: [], unmarked: [] };
   const wanted = new Set(notes.map((note) => note.path));
   for (const note of notes) {
     const full = target(note.path);
-    const existing = readIfFile(full);
-    const state = existing === null ? null : copyState(existing);
-    if (existing === note.text) {
+    const existing = look(full);
+    if (existing.kind === "other") {
+      result.unmarked.push(note.path);
+      continue;
+    }
+    const state = existing.kind === "file" ? copyState(existing.text) : null;
+    if (existing.kind === "file" && existing.text === note.text) {
       result.unchanged++;
       continue;
     }
@@ -122,6 +137,7 @@ export function writeExport(
   for (const folder of Object.values(exportFolders)) {
     let entries;
     try {
+      if (!lstatSync(target(folder)).isDirectory()) continue;
       entries = readdirSync(target(folder), { withFileTypes: true });
     } catch {
       continue;

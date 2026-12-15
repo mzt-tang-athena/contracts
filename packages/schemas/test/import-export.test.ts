@@ -220,6 +220,15 @@ describe("planImport", () => {
     expect(row.extra["_unresolved after"]).toEqual(["Broken"]);
   });
 
+  it("lets a valid note keep a name that a failed note shared", () => {
+    const result = planImport([
+      { path: "Dock/A/Foo.md", text: note('kind: "[[tasks]]"') },
+      { path: "Dock/B/Foo.md", text: note('kind: "[[tasks]]"', "created: 2026-12-01") },
+    ]);
+    expect(result.tasks.map((row) => row.name)).toEqual(["Foo"]);
+    expect(result.failed.map((item) => item.path)).toEqual(["Dock/A/Foo.md"]);
+  });
+
   it("gives the same rows for any file order", () => {
     expect(planImport([...files].reverse())).toEqual(plan);
   });
@@ -241,7 +250,8 @@ describe("planImport", () => {
     expect(get("Twin a").id).toBe(nextRepeatId(parent, "2026-12-20"));
     expect(get("Twin b").id).toBe(noteRowId("Dock/Twin b.md"));
     expect(new Set(result.tasks.map((row) => row.id)).size).toBe(result.tasks.length);
-    expect(get("Cycle a").id).not.toBe(get("Cycle b").id);
+    expect(get("Cycle a").id).toBe(noteRowId("Dock/Cycle a.md"));
+    expect(get("Cycle b").id).toBe(noteRowId("Dock/Cycle b.md"));
   });
 });
 
@@ -411,12 +421,12 @@ describe("exportNotes", () => {
     make("b".repeat(20), "sub/dir");
     make("c".repeat(20), ".hidden");
     make("d".repeat(20), "buy MILK");
+    make("9".repeat(20), "two\nlines");
+    make("8".repeat(20), " padded");
     const result = exportNotes(db);
     expect(result.skipped.map((item) => item.reason).sort()).toEqual([
       "name is already the name of Tasks/Buy milk.md",
-      "name is not a safe file name",
-      "name is not a safe file name",
-      "name is not a safe file name",
+      ...Array(5).fill("name is not a safe file name"),
     ]);
     expect(result.notes.every((item) => !item.path.includes(".."))).toBe(true);
   });

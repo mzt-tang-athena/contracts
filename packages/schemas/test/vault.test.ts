@@ -140,6 +140,23 @@ describe("writeExport", () => {
     expect(copyState(readFileSync(join(dir, "Tasks/A.md"), "utf8"))).toBe("intact");
   });
 
+  it("leaves a symlink at a wanted path alone", () => {
+    const dir = folder({ "Tasks/Mine.md": task("mine") });
+    symlinkSync(join(dir, "Tasks/Mine.md"), join(dir, "Tasks/A.md"));
+    const result = writeExport(dir, notes, { adopt: true });
+    expect(result.unmarked).toEqual(["Tasks/A.md"]);
+    expect(readFileSync(join(dir, "Tasks/Mine.md"), "utf8")).toBe(task("mine"));
+  });
+
+  it("refuses to write or delete through a linked folder", () => {
+    const outside = folder({ "Stale.md": copy("stale") });
+    const dir = folder();
+    symlinkSync(outside, join(dir, "Tasks"));
+    expect(() => writeExport(dir, notes)).toThrow(/through a link/);
+    writeExport(dir, []);
+    expect(existsSync(join(outside, "Stale.md"))).toBe(true);
+  });
+
   it("refuses a path that leaves the vault", () => {
     const dir = folder();
     expect(() => writeExport(dir, [{ path: "../escape.md", text: copy("x") }])).toThrow(/leaves the vault/);

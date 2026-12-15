@@ -32,7 +32,13 @@ export type ExportResult = {
   missingLinks: MissingLink[];
 };
 
-const fileSafe = /^[^/\\\0.][^/\\\0]*$/;
+function fileSafe(name: string): boolean {
+  return (
+    name === name.trim() &&
+    !name.startsWith(".") &&
+    !/[\p{Cc}/\\]/u.test(name)
+  );
+}
 
 function readable<T>(
   ids: string[],
@@ -80,7 +86,7 @@ export function exportNotes(db: Db): ExportResult {
   const holders = new Map<string, string>();
   const place = (row: TaskRow | ListRow, folder: string): string | null => {
     if (row.deleted) return null;
-    const reason = !fileSafe.test(row.name)
+    const reason = !fileSafe(row.name)
       ? "name is not a safe file name"
       : holders.has(row.name.toLowerCase())
         ? `name is already the name of ${holders.get(row.name.toLowerCase())}`

@@ -47,6 +47,10 @@ digits. The digits are a SHA-1 hash of the note text without that line.
 
 - Obsidian reformatting a copy reads as an edit. The log says so and
   the next export restores the text.
+- A link to a deleted row keeps its name, so Obsidian shows it unresolved.
+  The old notes did the same when a task note went away.
+- The write skips a symlink in its way. A linked folder makes the write
+  fail.
 - A property order in the copy follows the export, not the old note. The
   first export rewrites each original once.
 - The code names three folders: `Tasks/`, `Tasks/Lists/` and `Deeds/`.

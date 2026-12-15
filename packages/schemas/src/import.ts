@@ -68,18 +68,25 @@ function settleRepeatIds(tasks: TaskRow[]): Map<RowId, RowId> {
   const byId = new Map(tasks.map((row) => [row.id, row]));
   const settled = new Map<RowId, RowId>();
   const used = new Set<RowId>();
-  const resolving = new Set<RowId>();
+  const inCycle = (row: TaskRow): boolean => {
+    const seen = new Set<RowId>();
+    let at = row.previous_id === null ? undefined : byId.get(row.previous_id);
+    while (at !== undefined && !seen.has(at.id)) {
+      if (at.id === row.id) return true;
+      seen.add(at.id);
+      at = at.previous_id === null ? undefined : byId.get(at.previous_id);
+    }
+    return false;
+  };
   const resolve = (row: TaskRow): RowId => {
     const done = settled.get(row.id);
     if (done !== undefined) return done;
-    resolving.add(row.id);
     let final = row.id;
     const parent = row.previous_id === null ? undefined : byId.get(row.previous_id);
-    if (parent !== undefined && row.due !== null && !resolving.has(parent.id)) {
+    if (parent !== undefined && row.due !== null && !inCycle(row)) {
       const next = nextRepeatId(resolve(parent), row.due);
       if (!used.has(next)) final = next;
     }
-    resolving.delete(row.id);
     used.add(final);
     settled.set(row.id, final);
     return final;
@@ -104,13 +111,15 @@ function withFinalIds(tasks: TaskRow[]): TaskRow[] {
 /**
  * Read every note by its `kind` and map the tasks, deeds and lists to
  * rows. The order of `files` does not matter. A second note with a name
- * that another already holds fails, since a link cannot tell them apart.
+ * that another valid note holds fails, since a link cannot tell them
+ * apart. Pass the whole vault: a link resolves only to a note in `files`,
+ * and a link with no target in the batch stays in `extra`.
  */
 export function planImport(files: readonly NoteFile[]): ImportPlan {
   const sorted = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const failed: NoteIssue[] = [];
   const skipped: NoteIssue[] = [];
-  const candidates: Candidate[] = [];
+  const usable: Candidate[] = [];
   const holders = new Map<string, string>();
   let ignored = 0;
 
@@ -126,6 +135,12 @@ export function planImport(files: readonly NoteFile[]): ImportPlan {
       ignored++;
       continue;
     }
+    const candidate: Candidate = { ...file, fileName, name: note.title, kind, id: noteRowId(file.path) };
+    const result = mapCandidate(candidate, noLinks);
+    if (!result.ok) {
+      failed.push({ path: file.path, kind, errors: result.errors });
+      continue;
+    }
     const key = note.title.toLowerCase();
     const holder = holders.get(key);
     if (holder !== undefined) {
@@ -133,16 +148,9 @@ export function planImport(files: readonly NoteFile[]): ImportPlan {
       continue;
     }
     holders.set(key, file.path);
-    candidates.push({ ...file, fileName, name: note.title, kind, id: noteRowId(file.path) });
+    usable.push(candidate);
   }
 
-  const usable = candidates.filter((candidate) => {
-    const result = mapCandidate(candidate, noLinks);
-    if (!result.ok) {
-      failed.push({ path: candidate.path, kind: candidate.kind, errors: result.errors });
-    }
-    return result.ok;
-  });
   const taskIds = new Map<string, RowId>();
   const listIds = new Map<string, RowId>();
   for (const candidate of usable) {
