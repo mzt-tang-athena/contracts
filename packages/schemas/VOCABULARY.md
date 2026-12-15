@@ -267,6 +267,42 @@ counter, and the node id, joined by hyphens. A node id is lowercase
 letters, digits and hyphens, 32 at most. Stamps sort as text. A cell
 takes a change only when the stamp is larger than the cell's own.
 
+### Import and the markdown copy
+
+`planImport` reads note files by `kind`, in any folder, and never
+writes one. It maps tasks, deeds and lists.
+
+- A quest or series has no row yet. It lands in `skipped`.
+- A note that fails lands in `failed`, with its reasons.
+- `readNoteFiles` in `./vault` leaves out `Templates/`, `90-Templates/`,
+  `Archive/` and hidden folders.
+
+- A row id is 20 hex digits of the SHA-1 of the note's path in the
+  vault, such as `Tasks/Buy milk.md`.
+- A repeat's next note has a `recurrence previous` link and a `due`.
+  Its id is `nextRepeatId(predecessor id, due)`.
+- A cycle keeps its path id. A sibling with the same due does too.
+- A second note with a name that another holds fails. A link cannot tell
+  them apart.
+- A rerun adds the notes that have no row and keeps every row it has.
+
+`exportNotes` writes each live row as a note, and `writeExport` in
+`./vault` puts them in a folder.
+
+| Row | File |
+|---|---|
+| a task | `Tasks/<name>.md` |
+| a deed | `Deeds/<name>.md` |
+| a list | `Tasks/Lists/<name>.md` |
+
+- The file name is the row's `name`, so every wikilink resolves.
+- A deleted row has no file.
+- `generated` marks a copy. Its value starts with `read only copy of the
+  tasks database`, then a comma and a hash of the rest of the note.
+- Import ignores `generated`, so a copy imports back to the same fields.
+- A hash that no longer fits means someone edited the copy by hand.
+- `writeExport` deletes only a note that has the marker.
+
 ## Agent notes
 
 One file per note in `Agents/`. An agent note holds what an agent

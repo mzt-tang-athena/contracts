@@ -87,3 +87,9 @@ free of Node modules.
   tombstones the row. The edit stays in the feed and the row stays
   hidden. The general rule holds: a tombstone hides the row whatever
   edits follow.
+
+## Amendment, 2026-12-15: imported repeats
+
+The import gives an imported next occurrence the id `nextRepeatId` would
+give it, so untick and a second tick find it. ADR `20261215-import-row-ids`
+holds the rule.
