@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   Clock,
   exportNotes,
@@ -45,17 +45,31 @@ function rowsByName(db: Db): string[] {
 }
 
 describe.skipIf(!existsSync(vault))("the live vault round trips with no loss", () => {
-  const files = readNoteFiles(vault);
-  const plan = planImport(files);
-  const db = openSqlite(join(dir, "live.db"));
-  const clock = new Clock(db, "athena");
-  const report = importNotes(db, clock, files);
-  const exported = exportNotes(db);
-  const originals = new Map<string, NoteFile>(
-    files
-      .filter((file) => ["tasks", "deeds", "lists"].includes(String(parseFrontmatter("x.md", file.text).values.kind).replace(/^\[\[|\]\]$/g, "")))
-      .map((file) => [file.path.split("/").pop()!.replace(/\.md$/, ""), file]),
-  );
+  let files: NoteFile[];
+  let plan: ReturnType<typeof planImport>;
+  let db: ReturnType<typeof openSqlite>;
+  let clock: Clock;
+  let report: ReturnType<typeof importNotes>;
+  let exported: ReturnType<typeof exportNotes>;
+  let originals: Map<string, NoteFile>;
+
+  beforeAll(() => {
+    files = readNoteFiles(vault);
+    plan = planImport(files);
+    db = openSqlite(join(dir, "live.db"));
+    clock = new Clock(db, "athena");
+    report = importNotes(db, clock, files);
+    exported = exportNotes(db);
+    originals = new Map(
+      files
+        .filter((file) =>
+          ["tasks", "deeds", "lists"].includes(
+            String(parseFrontmatter("x.md", file.text).values.kind).replace(/^\[\[|\]\]$/g, ""),
+          ),
+        )
+        .map((file) => [file.path.split("/").pop()!.replace(/\.md$/, ""), file]),
+    );
+  });
 
   it("imports every task, deed and list note, with no failure", () => {
     expect(plan.failed).toEqual([]);
