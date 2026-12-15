@@ -55,7 +55,10 @@ type WorkFields = {
   after: Nullish<string[]>;
 };
 
-/** A series note holds a title, a rule and what it makes. The rest is extra. */
+/**
+ * A series note holds a title, a rule, what it makes and, once the
+ * operator ticks it, `completed`. The rest is extra.
+ */
 const carriedBySeries = new Set([
   generatedProperty,
   "kind",
@@ -63,6 +66,7 @@ const carriedBySeries = new Set([
   "title",
   "recurrence",
   "makes",
+  "completed",
 ]);
 
 const carriedByColumns = new Set([
@@ -186,7 +190,7 @@ export function taskRowFromNote(
       title: series.title ?? null,
       created: series.created,
       due: null,
-      completed: null,
+      completed: raw.completed ?? null,
       recurrence: series.recurrence ?? null,
       previous_id: null,
       reminders: [],
@@ -293,9 +297,12 @@ function manyLinksOut(
   return names.map(linkOut);
 }
 
-function extraOut(extra: Extra): NoteValues {
+/** The extra properties to write. A column the kind owns never takes one. */
+function extraOut(extra: Extra, owned: ReadonlySet<string> = new Set()): NoteValues {
   return Object.fromEntries(
-    Object.entries(extra).filter(([key]) => !key.startsWith(unresolvedPrefix)),
+    Object.entries(extra).filter(
+      ([key]) => !key.startsWith(unresolvedPrefix) && !owned.has(key),
+    ),
   );
 }
 
@@ -328,7 +335,10 @@ export function taskNoteValues(row: TaskRow, names: NoteNames): Rebuilt {
   put("alert weight", row.alert_weight);
   put("blocked by", manyLinksOut("blocked by", row.blocked_by_ids, names.task, row.extra));
   put("after", manyLinksOut("after", row.after_ids, names.task, row.extra));
-  Object.assign(values, extraOut(row.extra));
+  Object.assign(
+    values,
+    extraOut(row.extra, row.kind === "series" ? carriedBySeries : carriedByColumns),
+  );
   return { values, body: row.body };
 }
 

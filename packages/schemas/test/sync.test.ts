@@ -121,6 +121,15 @@ describe("cell rules", () => {
     ).toBe("only a series has makes");
   });
 
+  it("keeps a quest's due and refuses a due on a series", () => {
+    const quest = { kind: "quests", status: null, due: "2026-12-10" } as const;
+    expect(cellRuleError("tasks", "due", "2026-12-11", quest)).toBeNull();
+    expect(cellRuleError("tasks", "due", null, quest)).toBe("a quest needs due");
+    const series = { kind: "series", status: null, makes: "tasks", due: null } as const;
+    expect(cellRuleError("tasks", "due", "2026-12-11", series)).toBe("a series has no due");
+    expect(cellRuleError("tasks", "due", null, series)).toBeNull();
+  });
+
   it("leaves list cells alone", () => {
     expect(cellRuleError("lists", "deleted", true)).toBeNull();
   });
@@ -148,6 +157,7 @@ describe("migrations", () => {
       VALUES('${taskId}','tasks','Old row','2026-12-01','[]','[]','[]','','{}');`);
     old.close();
     const db = openSqlite(file);
+    expect(db.get<{ v: string }>("SELECT v FROM meta WHERE k='schema_version'")?.v).toBe("2");
     expect(readTaskRow(db, taskId)).toMatchObject({ name: "Old row", makes: null });
     writeCells(db, new Clock(db, "phone", { now: () => base }), "tasks", otherId, {
       kind: "series",
@@ -157,6 +167,10 @@ describe("migrations", () => {
     });
     expect(readTaskRow(db, otherId)).toMatchObject({ kind: "series", makes: "tasks" });
     db.close();
+    const again = openSqlite(file);
+    expect(again.get<{ v: string }>("SELECT v FROM meta WHERE k='schema_version'")?.v).toBe("2");
+    expect(readTaskRow(again, otherId)).toMatchObject({ kind: "series", makes: "tasks" });
+    again.close();
   });
 
   it("creates the tables and is safe to run again", () => {
@@ -426,6 +440,71 @@ describe("apply and write", () => {
       created: "2026-12-01",
     });
     expect(readTaskRow(db, otherId)?.name).toBe("Parent");
+  });
+});
+
+describe("quest and series cell rules reach the database", () => {
+  function seeded() {
+    const { db, clock } = testDb();
+    writeCells(db, clock, "tasks", taskId, {
+      kind: "quests",
+      name: "Figure drawing",
+      created: "2026-12-01",
+      due: "2026-12-10T19:00",
+    });
+    writeCells(db, clock, "tasks", otherId, {
+      kind: "series",
+      name: "Reading",
+      created: "2026-12-01",
+      makes: "tasks",
+    });
+    return { db, clock };
+  }
+
+  it("refuses a null due on a quest through writeCells", () => {
+    const { db, clock } = seeded();
+    expect(() => writeCells(db, clock, "tasks", taskId, { due: null })).toThrow("a quest needs due");
+    expect(readTaskRow(db, taskId)?.due).toBe("2026-12-10T19:00");
+  });
+
+  it("refuses a due on a series through writeCells", () => {
+    const { db, clock } = seeded();
+    expect(() => writeCells(db, clock, "tasks", otherId, { due: "2026-12-11" })).toThrow(
+      "a series has no due",
+    );
+    expect(readTaskRow(db, otherId)?.due).toBeNull();
+  });
+
+  it("refuses a pulled change that would break a quest", () => {
+    const { db } = seeded();
+    const record = {
+      stamp: "9999999999999-0000-athena",
+      table: "tasks",
+      row: taskId,
+      column: "due",
+      value: null,
+      node: "athena",
+    } as const;
+    expect(() => applyCell(db, record as never)).toThrow("a quest needs due");
+    expect(readTaskRow(db, taskId)).not.toBeNull();
+  });
+
+  it("rolls back a tick whose parent cells break a rule", () => {
+    const { db, clock } = seeded();
+    expect(() =>
+      tickTask(db, clock, taskId, {
+        parent: { completed: "2026-12-10T19:30:00", due: null },
+      }),
+    ).toThrow("a quest needs due");
+    expect(readTaskRow(db, taskId)).toMatchObject({ completed: null, due: "2026-12-10T19:00" });
+  });
+
+  it("ticks and unticks a series through its completed column", () => {
+    const { db, clock } = seeded();
+    expect(tickTask(db, clock, otherId, { parent: { completed: "2026-12-12" } }).changed).toBe(true);
+    expect(readTaskRow(db, otherId)?.completed).toBe("2026-12-12");
+    expect(untickTask(db, clock, otherId, { parent: { completed: null } }).changed).toBe(true);
+    expect(readTaskRow(db, otherId)?.completed).toBeNull();
   });
 });
 

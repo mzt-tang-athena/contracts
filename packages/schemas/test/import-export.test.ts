@@ -325,6 +325,40 @@ describe("quests and series", () => {
   });
 });
 
+describe("a series that is ticked", () => {
+  const series: NoteFile = {
+    path: "Dock/Read.md",
+    text: note('kind: "[[series]]"', "created: 2026-12-02", 'makes: "[[tasks]]"', "completed: 2026-12-05", "reminders:\n  - 2026-12-06T09:00", 'list: "[[Focus]]"'),
+  };
+  const focus = files.find((file) => file.path === "Dock/Focus.md")!;
+
+  it("owns completed in its column and keeps the other properties in extra", () => {
+    const row = planImport([series, focus]).tasks[0];
+    expect(row).toMatchObject({ completed: "2026-12-05", reminders: [], list_id: null });
+    expect(row.extra).toEqual({ reminders: ["2026-12-06T09:00"], list: "[[Focus]]" });
+    expect(row.extra.completed).toBeUndefined();
+  });
+
+  it("exports the column, so an unticked series no longer reads as done", () => {
+    const { db, clock } = freshDb();
+    importNotes(db, clock, [series, focus]);
+    const id = noteRowId("Dock/Read.md");
+    const read = () =>
+      parseFrontmatter("x.md", exportNotes(db).notes.find((item) => item.path === "Tasks/Read.md")!.text).values;
+    expect(read().completed).toBe("2026-12-05");
+    writeCells(db, clock, "tasks", id, { completed: null });
+    expect(read().completed).toBeUndefined();
+    writeCells(db, clock, "tasks", id, { completed: "2026-12-09" });
+    expect(read().completed).toBe("2026-12-09");
+    expect(read().list).toBe("[[Focus]]");
+  });
+
+  it("refuses a completed that is not a date", () => {
+    const bad = { ...series, text: note('kind: "[[series]]"', "created: 2026-12-02", 'makes: "[[tasks]]"', "completed: soon") };
+    expect(planImport([bad]).failed).toHaveLength(1);
+  });
+});
+
 describe("importNotes", () => {
   it("loads the plan's rows", () => {
     const { db, clock } = freshDb();

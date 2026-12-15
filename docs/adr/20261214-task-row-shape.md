@@ -102,9 +102,13 @@ the gap the first decision left.
 - **A quest needs a `due`. A series has none.** The row union checks
   both, as it checks a deed's status.
 - **A series keeps little.** Its columns hold `title`, `created`,
-  `recurrence` and `makes`. Any other property stays in `extra`,
-  so the note comes back whole. The vocabulary gives a series nothing
-  else, so no column would hold it.
+  `recurrence`, `makes` and `completed`. The app ticks a series, so
+  `completed` has one owner, the column. Any other property stays
+  in `extra`, so the note comes back whole. That covers `list`,
+  `reminders` and `alert weight`: the editor hides them for a series,
+  so no column holds them yet.
+- **The column wins.** On export, `extra` never overrides a column the
+  kind owns, so a stale value in `extra` cannot show a ticked series.
 - **Migration 2.** A database made before this adds the column.
 - **Export.** A quest and a series write under `Tasks/`.
 

@@ -36,9 +36,13 @@ tags it. Pair ticket: monkey-tasks `20261214-tasks-read-from-the-db`.
   the kind a series spawns.
 - The row union refuses a quest with no `due`, a series with no
   `makes`, a series with a `due`, and `makes` on any other kind.
-- `cellRuleError` guards `makes` for a single cell write.
-- A series row fills `title`, `created`, `recurrence` and `makes`.
-  Other properties stay in `extra`, so the note comes back whole.
+- `cellRuleError` guards `makes` and `due` for a single cell write: a
+  quest keeps its `due`, a series has none.
+- A series row fills `title`, `created`, `recurrence`, `makes` and
+  `completed`. The app ticks a series, so the column owns `completed`.
+  `list`, `reminders` and `alert weight` stay in `extra`, because the
+  editor hides them for a series. Export never lets `extra` override a
+  column the kind owns.
 - Import maps both kinds. A task's `series` link resolves to the
   series row. Export writes both under `Tasks/`.
 - Migration 2 adds the column. A test opens a version 1 database.

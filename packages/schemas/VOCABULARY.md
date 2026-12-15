@@ -224,8 +224,8 @@ One table, `tasks`, holds every work kind. A deed is a row with
 - A row with `kind` `deeds` needs a `status`. No other kind has one.
 - A `quests` row needs a `due`. A `series` row needs `makes` and has
   no `due`.
-- A series row fills only `title`, `created`, `recurrence` and
-  `makes`. Its other properties stay in `extra`, as the parser read
+- A series row fills only `title`, `created`, `recurrence`, `makes`
+  and `completed`. Its other properties stay in `extra`, as the parser read
   them, so the note comes back whole.
 - `status` holds the bare word. The note holds `"[[active]]"`.
 - `kind` holds the bare word. The note holds `"[[tasks]]"`.

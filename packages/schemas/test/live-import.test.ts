@@ -13,6 +13,7 @@ import {
   readTaskRow,
   type Db,
   type NoteFile,
+  workKinds,
   type RowId,
 } from "../src/index.js";
 import { openSqlite } from "../src/sqlite.js";
@@ -63,7 +64,7 @@ describe.skipIf(!existsSync(vault))("the live vault round trips with no loss", (
     originals = new Map(
       files
         .filter((file) =>
-          ["tasks", "deeds", "lists"].includes(
+          [...workKinds, "lists"].includes(
             String(parseFrontmatter("x.md", file.text).values.kind).replace(/^\[\[|\]\]$/g, ""),
           ),
         )
@@ -71,7 +72,7 @@ describe.skipIf(!existsSync(vault))("the live vault round trips with no loss", (
     );
   });
 
-  it("imports every task, deed and list note, with no failure", () => {
+  it("imports every work and list note, with no failure", () => {
     expect(plan.failed).toEqual([]);
     expect(plan.tasks.length + plan.lists.length).toBe(originals.size);
     expect(report.load.created).toBe(originals.size);
