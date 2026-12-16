@@ -3,7 +3,7 @@ title: Repeating tasks and quests move onto series notes
 created: 2026-11-30
 priority: low
 assignee:
-pr:
+pr: 37
 depends: [20261130-work-kinds]
 ---
 
