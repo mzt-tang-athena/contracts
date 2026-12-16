@@ -26,6 +26,10 @@ This ticket owns the schema only. Monkey-tasks ticket
 `20261130-app-repeats-on-series`, from monkey-tasks#212, moves the
 11 repeating task notes.
 
+## Decision
+
+- A series is a parent row with a rule, as repeats-on-the-db does. Close as superseded by monkey-tasks/20261214-repeats-on-the-db. (2026-12-16)
+
 ## Acceptance
 
 - [ ] A series note with a rule passes, and its dated notes link back.
@@ -33,3 +37,5 @@ This ticket owns the schema only. Monkey-tasks ticket
 - [ ] The ADR carries the phase 2 amendment.
 
 ## Outcome
+
+Superseded by monkey-tasks/20261214-repeats-on-the-db. No series notes will be written.
