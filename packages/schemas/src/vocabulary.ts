@@ -33,26 +33,36 @@ export function wikilinkTarget(link: Wikilink): string {
   return link.slice(2, -2);
 }
 
+function isCalendarDay(value: string): boolean {
+  const [year, month, day] = value.slice(0, 10).split("-").map(Number);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const monthDays = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return Number.isInteger(day) && day >= 1 && day <= monthDays[month - 1];
+}
+
+function calendarDate(pattern: RegExp, message: string, missing?: string) {
+  return z
+    .string({ error: missing })
+    .regex(pattern, { message, abort: true })
+    .refine(isCalendarDay, message);
+}
+
 /** Date only: YYYY-MM-DD. */
-export const isoDate = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, "expected a date like 2026-10-21");
+export const isoDate = calendarDate(/^\d{4}-\d{2}-\d{2}$/, "expected a date like 2026-10-21");
 export type IsoDate = z.infer<typeof isoDate>;
 
 /** Date or datetime: YYYY-MM-DD or YYYY-MM-DDTHH:MM(:SS). */
 const datePattern = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?)?$/;
 const dateMessage =
   "expected a date like 2026-10-21 or a datetime like 2026-10-21T15:00";
-export const dateOrDatetime = z.string().regex(datePattern, dateMessage);
+export const dateOrDatetime = calendarDate(datePattern, dateMessage);
 export type DateOrDatetime = z.infer<typeof dateOrDatetime>;
 
 /** Datetime: YYYY-MM-DDTHH:MM(:SS). */
-export const isoDatetime = z
-  .string()
-  .regex(
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/,
-    "expected a datetime like 2026-10-21T15:00",
-  );
+export const isoDatetime = calendarDate(
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/,
+  "expected a datetime like 2026-10-21T15:00",
+);
 export type IsoDatetime = z.infer<typeof isoDatetime>;
 
 /**
@@ -121,7 +131,7 @@ export const workKinds = ["tasks", "deeds", "quests", "series"] as const;
 export type WorkKind = (typeof workKinds)[number];
 
 const requiredDate = (missing: string) =>
-  z.string({ error: missing }).regex(datePattern, dateMessage);
+  calendarDate(datePattern, dateMessage, missing);
 
 /**
  * The fields tasks, deeds and quests share. `parent deed`, `categories`
@@ -401,15 +411,6 @@ export const waypointFrontmatter = z
   .loose();
 export type WaypointFrontmatter = z.infer<typeof waypointFrontmatter>;
 
-function isCalendarDate(year: number, month: number, day: number): boolean {
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return (
-    date.getUTCFullYear() === year &&
-    date.getUTCMonth() === month - 1 &&
-    date.getUTCDate() === day
-  );
-}
-
 /**
  * The file name of a daily journal note in `Journal/Daily/`: a real
  * local date, `YYYY-MM-DD.md`. The body grammar belongs to monkey-tasks
@@ -418,7 +419,4 @@ function isCalendarDate(year: number, month: number, day: number): boolean {
 export const journalFileName = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}\.md$/, "expected a journal file name like 2026-11-26.md")
-  .refine((name) => {
-    const [year, month, day] = name.slice(0, 10).split("-").map(Number);
-    return isCalendarDate(year, month, day);
-  }, "expected a real calendar date");
+  .refine(isCalendarDay, "expected a real calendar date");

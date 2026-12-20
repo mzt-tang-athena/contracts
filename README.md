@@ -99,7 +99,8 @@ batch and the SQL tables. The `node:sqlite` driver lives at
 notes into rows and the export of rows to read only notes. Their Node
 side lives at `@mzt-tang-athena/schemas/vault`. `v0.11.0` gives quests
 and series rows, with a `makes` column. `ImportPlan` drops `skipped`,
-because every work kind now imports.
+because every work kind now imports. `v0.12.0` rejects a date that is
+not on the calendar, such as `2026-02-30`, in every date field.
 
 ## Vault check
 
