@@ -2,7 +2,7 @@
 title: The local gate runs the tests, not just the lint
 created: 2026-12-04
 priority: normal
-assignee:
+assignee: work-laptop
 pr:
 depends: []
 ---
