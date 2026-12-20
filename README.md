@@ -64,6 +64,9 @@ its property.
 
 ## Notes for consumers
 
+The packages need Node 26 or later. ADR
+`docs/adr/20261221-packages-need-node-26.md` says why.
+
 Point the scope at GitHub Packages. GitHub Packages needs a token even
 for a public package, so add a personal access token with the
 `read:packages` scope.
@@ -77,7 +80,7 @@ for a public package, so add a personal access token with the
 Then install the package:
 
 ```sh
-npm install @mzt-tang-athena/schemas@^0.3.0
+npm install @mzt-tang-athena/schemas@^0.12.0
 ```
 
 A consumer that falls behind shows up in `npm outdated`.
@@ -99,7 +102,7 @@ batch and the SQL tables. The `node:sqlite` driver lives at
 notes into rows and the export of rows to read only notes. Their Node
 side lives at `@mzt-tang-athena/schemas/vault`. `v0.11.0` gives quests
 and series rows, with a `makes` column. `ImportPlan` drops `skipped`,
-because every work kind now imports.
+because every work kind now imports. `v0.12.0` needs Node 26.
 
 ## Vault check
 

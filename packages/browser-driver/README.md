@@ -23,10 +23,10 @@ const event = runEvent.parse(JSON.parse(line));
 if (event.type === "run.finished") console.log(event.data.outcome);
 ```
 
-Install it from GitHub Packages:
+It needs Node 26 or later. Install it from GitHub Packages:
 
 ```sh
-npm install @mzt-tang-athena/browser-driver@^0.1.0
+npm install @mzt-tang-athena/browser-driver@^0.2.0
 ```
 
 The registry needs a token with `read:packages`, even for a public

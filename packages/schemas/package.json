@@ -1,6 +1,6 @@
 {
   "name": "@mzt-tang-athena/schemas",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "Notes vocabulary schemas for the monkey projects and athena services",
   "type": "module",
   "main": "dist/index.js",
@@ -24,7 +24,7 @@
     "./package.json": "./package.json"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=26"
   },
   "files": [
     "dist",
@@ -49,7 +49,7 @@
     "zod": "^4.1.13"
   },
   "devDependencies": {
-    "@types/node": "^24.7.2",
+    "@types/node": "^26.6.12",
     "typescript": "^5.9.3",
     "vitest": "^4.0.14"
   }
