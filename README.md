@@ -25,7 +25,8 @@ GitHub Packages (ADR 0001).
   the shared Vale style pack
 - `docs/adr/` - decision record
 - `tickets/` - the work queue; the rules live in `tickets/README.md`
-- `scripts/gate.sh` - the local gate, taken from project-template
+- `scripts/gate.sh` - the local gate, taken from project-template;
+  `scripts/changed-paths.sh` picks its mode from the changed paths
 
 ## Before a PR
 
@@ -33,7 +34,7 @@ Run `scripts/gate.sh` before you open or update a PR. It writes a
 receipt keyed by the head commit.
 
 ```sh
-scripts/gate.sh full   # make ci: the lint, then every step ci.yml runs
+scripts/gate.sh full   # make ci: the lint, then the checks ci.yml runs
 scripts/gate.sh fast   # make lint: the record check and prose lint
 ```
 
