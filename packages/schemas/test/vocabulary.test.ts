@@ -1082,7 +1082,7 @@ describe("waypointFrontmatter", () => {
 
 describe("journalFileName", () => {
   it("accepts a real date", () => {
-    for (const name of ["2026-11-26.md", "2024-02-29.md", "2023-08-08.md"]) {
+    for (const name of ["2026-11-26.md", "2024-02-29.md", "2023-08-08.md", "0004-02-29.md"]) {
       expect(journalFileName.safeParse(name).success).toBe(true);
     }
   });

@@ -37,13 +37,13 @@ function isCalendarDay(value: string): boolean {
   const [year, month, day] = value.slice(0, 10).split("-").map(Number);
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
   const monthDays = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  return Number.isInteger(day) && day >= 1 && day <= monthDays[month - 1];
+  return Number.isInteger(year) && Number.isInteger(day) && day >= 1 && day <= monthDays[month - 1];
 }
 
 function calendarDate(pattern: RegExp, message: string, missing?: string) {
   return z
     .string({ error: missing })
-    .regex(pattern, { message, abort: true })
+    .regex(pattern, { error: message, abort: true })
     .refine(isCalendarDay, message);
 }
 
