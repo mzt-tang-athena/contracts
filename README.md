@@ -64,7 +64,8 @@ its property.
 
 ## Notes for consumers
 
-The packages need Node 26 or later. ADR
+From `schemas` 0.12.0, `browser-driver` 0.2.0 and `vale-rules` 0.2.0,
+the packages need Node 26 or later. ADR
 `docs/adr/20261221-packages-need-node-26.md` says why.
 
 Point the scope at GitHub Packages. GitHub Packages needs a token even
@@ -168,7 +169,7 @@ the publish workflow run, or publish by hand from a machine with a
 
 ```sh
 npm publish --workspace @mzt-tang-athena/schemas
-npm install @mzt-tang-athena/schemas@^0.9.0
+npm install @mzt-tang-athena/schemas@^0.12.0
 node_modules/.bin/vault-check --vault ~/vault/main
 ```
 
