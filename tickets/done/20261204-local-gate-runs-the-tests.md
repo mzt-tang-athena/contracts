@@ -26,7 +26,8 @@ the CI steps by hand instead.
 
 - [x] `scripts/gate.sh full` runs `npm test` and fails when it fails.
 - [x] `scripts/gate.sh fast` still runs only the lint.
-- [ ] A full receipt names `npm test` among its steps.
+- [x] A full receipt names `npm test` among its steps (as `make ci`;
+  see Outcome).
 - [x] A full gate fails on a prose error, as `make lint` does.
 
 ## Outcome
@@ -45,7 +46,7 @@ The third line does not hold as written. The gate records make
 targets, so a full receipt's one step is `make ci`. That target runs
 `npm test`, and a failed test fails the receipt. Naming `npm test` in
 the receipt would mean changing the template's `gate.sh`. The
-operator decides whether `make ci` is enough.
+operator accepted `make ci` as enough.
 
 On macOS the gate needs GNU `date` for `date +%s%3N`, and
 `scripts/check-records.sh` needs bash 4. Both hold on athena.
