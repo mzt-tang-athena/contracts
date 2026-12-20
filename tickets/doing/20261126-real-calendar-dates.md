@@ -2,7 +2,7 @@
 title: Dates reject days that are not on the calendar
 created: 2026-11-26
 priority: low
-assignee:
+assignee: work-laptop
 pr:
 depends: []
 ---
