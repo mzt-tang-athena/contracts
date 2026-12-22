@@ -64,3 +64,12 @@ under a new name. The pack stays the common set.
 
 We do not package `write-good`. That is third-party code with its own
 license and update path. Each repo keeps the clone it has.
+
+Amendment 2026-12-22: a repo on the template sync keeps no clone of
+`write-good`. Its `.vale.ini` names the v0.4.1 release zip, and
+`vale sync` fetches it, as project-template's ADR
+`20261120-write-good-as-a-vale-package` decided. This repo took the
+same line when it joined the template sync.
+v0.4.1 raised the same alerts on this repo's docs as the `c9ceca7`
+clone. The pack still leaves `write-good` out, for the same license and
+update reasons.
