@@ -25,6 +25,24 @@ GitHub Packages (ADR 0001).
   the shared Vale style pack
 - `docs/adr/` - decision record
 - `tickets/` - the work queue; the rules live in `tickets/README.md`
+- `scripts/gate.sh` - the local gate, taken from project-template;
+  `scripts/changed-paths.sh` picks its mode from the changed paths
+
+## Before a PR
+
+Run `scripts/gate.sh` before you open or update a PR. It writes a
+receipt keyed by the head commit.
+
+```sh
+scripts/gate.sh full   # make ci: the lint, then the checks ci.yml runs
+scripts/gate.sh fast   # make lint: the record check and prose lint
+```
+
+With no mode, the gate picks one from the changed paths. Prose alone
+runs `fast`, and anything else runs `full`. `make ci` runs `make lint`
+first, then the Vale rules test, `npm test`, `npm run typecheck`,
+`npm run build` and `npm run check:package`. Run `npm ci` first in a
+fresh worktree, as `scripts/worktree-setup.sh` does.
 
 ## Task sync core
 
@@ -64,6 +82,10 @@ its property.
 
 ## Notes for consumers
 
+From `schemas` 0.12.0, `browser-driver` 0.2.0 and `vale-rules` 0.2.0,
+the packages need Node 26 or later. ADR
+`docs/adr/20261221-packages-need-node-26.md` says why.
+
 Point the scope at GitHub Packages. GitHub Packages needs a token even
 for a public package, so add a personal access token with the
 `read:packages` scope.
@@ -77,7 +99,7 @@ for a public package, so add a personal access token with the
 Then install the package:
 
 ```sh
-npm install @mzt-tang-athena/schemas@^0.3.0
+npm install @mzt-tang-athena/schemas@^0.12.0
 ```
 
 A consumer that falls behind shows up in `npm outdated`.
@@ -99,10 +121,10 @@ batch and the SQL tables. The `node:sqlite` driver lives at
 notes into rows and the export of rows to read only notes. Their Node
 side lives at `@mzt-tang-athena/schemas/vault`. `v0.11.0` gives quests
 and series rows, with a `makes` column. `ImportPlan` drops `skipped`,
-because every work kind now imports. `v0.12.0` rejects a date that is
-not on the calendar, such as `2026-02-30`, in every date field. A
-row stored earlier with such a date now fails to read, so check stored
-dates before a consumer upgrades.
+because every work kind now imports. `v0.12.0` needs Node 26 and
+rejects a date that is not on the calendar, such as `2026-02-30`, in
+every date field. A row stored earlier with such a date now fails to
+read, so check stored dates before a consumer upgrades.
 
 ## Vault check
 
@@ -168,7 +190,7 @@ the publish workflow run, or publish by hand from a machine with a
 
 ```sh
 npm publish --workspace @mzt-tang-athena/schemas
-npm install @mzt-tang-athena/schemas@^0.9.0
+npm install @mzt-tang-athena/schemas@^0.12.0
 node_modules/.bin/vault-check --vault ~/vault/main
 ```
 

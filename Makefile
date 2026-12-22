@@ -2,10 +2,17 @@ VALE_STYLES = .vale/styles
 # Last good commit before upstream regenerated its rules on 2026-11-19.
 WRITE_GOOD_SHA = c9ceca7f574248a201d5524b001099c5626c7519
 
-.PHONY: lint ensure-styles ensure-rules check-records test-check-records hooks
+.PHONY: lint ci ensure-styles ensure-rules check-records test-check-records hooks
 
 lint: check-records ensure-styles ensure-rules
 	vale README.md docs/adr/*.md tickets/README.md
+
+ci: lint
+	node --test packages/vale-rules/test/vale.test.js
+	npm test
+	npm run typecheck
+	npm run build
+	npm run check:package
 
 ensure-rules:
 	node packages/vale-rules/bin/vale-rules.js sync
