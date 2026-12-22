@@ -30,8 +30,9 @@ make hooks
 npm run build
 ```
 
-`scripts/worktree-setup.sh` does the same in a new worktree. It writes
-`.worktree.env`, points Git at `hooks/`, and runs `npm ci`.
+In a new worktree, run `scripts/worktree-setup.sh`, then `npm run build`.
+The script writes `.worktree.env`, points Git at `hooks/`, and runs
+`npm ci`.
 
 ## Develop
 

@@ -5,11 +5,11 @@ GitHub Packages under the `@mzt-tang-athena` scope. Projects contribute
 their schemas here and consume the shared ones as versioned packages.
 [ADR 0001](../adr/0001-one-contracts-repo.md) says why one repo holds them.
 
-| Package | Holds | Current | Tag |
-| --- | --- | --- | --- |
-| `@mzt-tang-athena/schemas` | The notes vocabulary, task rows, sync core, import and export, and `vault-check` | 0.12.0 | `v0.12.0` |
-| `@mzt-tang-athena/browser-driver` | The run event stream for the browser driver service | 0.2.0 | `browser-driver-v0.2.0` |
-| `@mzt-tang-athena/vale-rules` | The shared `MyRules` Vale style pack and the LIX rule | 0.2.0 | `vale-rules-v0.2.0` |
+| Package | Holds | Tag form |
+| --- | --- | --- |
+| `@mzt-tang-athena/schemas` | The notes vocabulary, task rows, sync core, import and export, and `vault-check` | `v<version>` |
+| `@mzt-tang-athena/browser-driver` | The run event stream for the browser driver service | `browser-driver-v<version>` |
+| `@mzt-tang-athena/vale-rules` | The shared `MyRules` Vale style pack and the LIX rule | `vale-rules-v<version>` |
 
 Every package needs Node 26 or later. How to install one is in
 [the consumer notes](consumers.md). How to release one is in
