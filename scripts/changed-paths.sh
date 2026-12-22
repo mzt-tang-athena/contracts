@@ -8,7 +8,7 @@ code=false
 while IFS= read -r path; do
     [ -n "$path" ] || continue
     case "$path" in
-        *.md|docs/*|.vale/*|.vale.ini|.npmrc|Makefile|package.json|package-lock.json|.github/workflows/ci.yml) docs=true ;;
+        *.md|docs/*|.vale/*|.vale.ini|.npmrc|Makefile|template.mk|package.json|package-lock.json|.github/workflows/ci.yml) docs=true ;;
     esac
     case "$path" in
         *.md|docs/*|.vale.ini) ;;

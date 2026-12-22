@@ -38,7 +38,7 @@ npx vale-rules sync --styles prose/styles
 ```
 
 `sync` copies the pack into the target and leaves every other style
-alone. A cloned `write-good` and repo-local rules stay in place. Run it
+alone. A fetched `write-good` and repo-local rules stay in place. Run it
 again after a package update.
 
 In CI, run the same command after `npm ci` and before `vale`:
@@ -83,6 +83,7 @@ in place.
 
 ## Third-party styles
 
-The pack does not include `write-good`. Each repo keeps its clone, so
-the upstream license and the upstream update stay with the repo. The
+The pack does not include `write-good`. Each repo fetches it, such as
+with a `Packages` line in `.vale.ini` and `vale sync`. The upstream
+license and the upstream update stay with the repo. The
 same holds for any other third-party style.

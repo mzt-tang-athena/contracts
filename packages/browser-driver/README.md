@@ -30,4 +30,4 @@ npm install @mzt-tang-athena/browser-driver@^0.2.0
 ```
 
 The registry needs a token with `read:packages`, even for a public
-package. See the repository README.
+package. See `docs/reference/consumers.md` in the repository.
