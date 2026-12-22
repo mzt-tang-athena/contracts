@@ -45,18 +45,38 @@ Every fact moves; none is deleted unless it is stale, and the PR says why.
 
 ## Acceptance
 
-- [ ] `scripts/sync-template.sh --dry-run` against template `main` reports
+- [x] `scripts/sync-template.sh --dry-run` against template `main` reports
       no file that differs or is missing.
-- [ ] The `Makefile` includes `template.mk` and holds no block that
+- [x] The `Makefile` includes `template.mk` and holds no block that
       `template.mk` owns. CI runs the new checks as steps, with no new job.
-- [ ] `scripts/check-doc-layout.sh` prints `docs: ok` with no `--warn` flag
+- [x] `scripts/check-doc-layout.sh` prints `docs: ok` with no `--warn` flag
       in the `Makefile`.
-- [ ] `README.md` is at most 150 lines with only the four sections.
-- [ ] `docs/README.md` links every doc, `docs/adr/` and each package README.
-- [ ] Every fact the old README held is in the new README or a doc under
+- [x] `README.md` is at most 150 lines with only the four sections.
+- [x] `docs/README.md` links every doc, `docs/adr/` and each package README.
+- [x] Every fact the old README held is in the new README or a doc under
       `docs/`, or the PR names it as stale.
-- [ ] `npm test`, `npm run typecheck`, `npm run build` and
+- [x] `npm test`, `npm run typecheck`, `npm run build` and
       `npm run check:package` pass.
-- [ ] `make lint-docs` and `scripts/gate.sh full` pass, and CI is green.
+- [x] `make lint-docs` and `scripts/gate.sh full` pass, and CI is green.
 
 ## Outcome
+The repo took the shared files from project-template `main` at `cf4c698`,
+synced twice with `TEMPLATE_DIR` set to a local checkout. A dry run reports
+26 match and nothing that differs. No package uses Playwright, so the
+second run moved no pin. The `Makefile` includes `template.mk`, and its
+`ci` target mirrors CI. CI gained the secrets, ticket move and docs layout
+steps in the `docs` job, which now runs `make lint-docs`. CI has no new job,
+and `publish.yml` is unchanged.
+
+`write-good` now comes from the v0.4.1 Vale package, as in the template. It
+raised the same alerts as the `c9ceca7` clone, so ADR 0003 got an
+amendment. This repo lints its docs with the `vale-rules` pack in its
+checkout. ADR `20261222-contracts-lints-with-its-own-pack` says why.
+
+`README.md` went from 227 lines and nine sections to 63 lines with Status,
+Quick start, Develop and Docs. The sync core, import and export, consumer
+notes, vault check and packages moved to `docs/reference/`. The release
+steps moved to `docs/guides/release-a-package.md`. The plan became themes
+in `docs/roadmap.md`. `docs/README.md` indexes every doc, the package
+readmes and `docs/adr/`. `AGENTS.md` keeps three repo rules and links the
+shared agent rules.
