@@ -5,8 +5,8 @@ that every repo uses.
 
 ## Install
 
-GitHub Packages needs a token with the `read:packages` scope. Set the
-scope in `~/.npmrc` once:
+The package needs Node 26 or later. GitHub Packages needs a token
+with the `read:packages` scope. Set the scope in `~/.npmrc` once:
 
 ```sh
 # ~/.npmrc
@@ -17,7 +17,7 @@ scope in `~/.npmrc` once:
 Then add the package as a dev dependency:
 
 ```sh
-npm install --save-dev @mzt-tang-athena/vale-rules@^0.1.0
+npm install --save-dev @mzt-tang-athena/vale-rules@^0.2.0
 ```
 
 ## Use

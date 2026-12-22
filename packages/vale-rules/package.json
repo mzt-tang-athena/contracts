@@ -1,6 +1,6 @@
 {
   "name": "@mzt-tang-athena/vale-rules",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Shared MyRules style pack for Vale",
   "type": "module",
   "bin": {
@@ -11,7 +11,7 @@
     "./package.json": "./package.json"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=26"
   },
   "files": [
     "bin",
