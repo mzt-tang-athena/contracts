@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
   agentFrontmatter,
+  dateOrDatetime,
+  isoDate,
+  isoDatetime,
   journalFileName,
   listFrontmatter,
   noteFrontmatter,
@@ -1079,7 +1082,7 @@ describe("waypointFrontmatter", () => {
 
 describe("journalFileName", () => {
   it("accepts a real date", () => {
-    for (const name of ["2026-11-26.md", "2024-02-29.md", "2023-08-08.md"]) {
+    for (const name of ["2026-11-26.md", "2024-02-29.md", "2023-08-08.md", "0004-02-29.md"]) {
       expect(journalFileName.safeParse(name).success).toBe(true);
     }
   });
@@ -1094,5 +1097,73 @@ describe("journalFileName", () => {
     for (const name of ["AGENTS.md", "2026-11-26", "2026-11-26.txt", "2026-1-26.md", "Daily/2026-11-26.md"]) {
       expect(journalFileName.safeParse(name).success).toBe(false);
     }
+  });
+
+  it("keeps both messages for a name of the wrong shape", () => {
+    const result = journalFileName.safeParse("AGENTS.md");
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.map((issue) => issue.message)).toEqual([
+        "expected a journal file name like 2026-11-26.md",
+        "expected a real calendar date",
+      ]);
+    }
+  });
+
+  it("names the calendar for a day that is not on it", () => {
+    const result = journalFileName.safeParse("2026-02-30.md");
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error.issues.map((issue) => issue.message)).toEqual(["expected a real calendar date"]);
+    }
+  });
+});
+
+describe("date schemas", () => {
+  const dateMessage = "expected a date like 2026-10-21";
+  const datetimeMessage = "expected a datetime like 2026-10-21T15:00";
+  const eitherMessage =
+    "expected a date like 2026-10-21 or a datetime like 2026-10-21T15:00";
+  const offCalendar = ["2026-02-30", "2026-13-01", "2025-02-29", "2026-04-31", "2026-00-10", "2026-01-00"];
+
+  function messages(schema: z.ZodType, value: string): string[] {
+    const result = schema.safeParse(value);
+    return result.success ? [] : result.error.issues.map((issue) => issue.message);
+  }
+
+  it("rejects a day that is not on the calendar, with the schema's own message", () => {
+    for (const day of offCalendar) {
+      expect(messages(isoDate, day)).toEqual([dateMessage]);
+      expect(messages(dateOrDatetime, day)).toEqual([eitherMessage]);
+      expect(messages(dateOrDatetime, `${day}T15:00`)).toEqual([eitherMessage]);
+      expect(messages(isoDatetime, `${day}T15:00`)).toEqual([datetimeMessage]);
+      expect(messages(isoDatetime, `${day}T15:00:30`)).toEqual([datetimeMessage]);
+    }
+  });
+
+  it("accepts a real day in every form", () => {
+    for (const day of ["2024-02-29", "2026-11-26", "2000-02-29", "0004-02-29"]) {
+      expect(isoDate.safeParse(day).success).toBe(true);
+      expect(dateOrDatetime.safeParse(day).success).toBe(true);
+      expect(dateOrDatetime.safeParse(`${day}T15:00`).success).toBe(true);
+      expect(isoDatetime.safeParse(`${day}T15:00`).success).toBe(true);
+      expect(isoDatetime.safeParse(`${day}T15:00:30`).success).toBe(true);
+    }
+    expect(isoDate.safeParse("1900-02-29").success).toBe(false);
+  });
+
+  it("reports a malformed value once, with the shape message", () => {
+    expect(messages(isoDate, "26-11-2026")).toEqual([dateMessage]);
+    expect(messages(dateOrDatetime, "tomorrow")).toEqual([eitherMessage]);
+    expect(messages(isoDatetime, "2026-11-26")).toEqual([datetimeMessage]);
+  });
+
+  it("rejects a note whose date is not on the calendar", () => {
+    expect(taskFrontmatter.safeParse({ kind: "[[tasks]]", created: "2026-02-30" }).success).toBe(false);
+    expect(
+      taskFrontmatter.safeParse({ kind: "[[tasks]]", created: "2026-11-26", due: "2025-02-29T09:00" }).success,
+    ).toBe(false);
+    expect(listFrontmatter.safeParse({ kind: "[[lists]]", created: "2026-13-01" }).success).toBe(false);
+    expect(listFrontmatter.safeParse({ kind: "[[lists]]", created: "2026-11-26" }).success).toBe(true);
   });
 });

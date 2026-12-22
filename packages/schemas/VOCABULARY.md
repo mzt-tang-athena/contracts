@@ -14,7 +14,8 @@ Rules that hold for all note types:
   (`"[[tasks]]"`). It always parses to the link form, and writers store
   the link form.
 - Dates are `YYYY-MM-DD`. Datetimes are `YYYY-MM-DDTHH:MM`, seconds
-  optional. No time zones; the phone's local time is the meaning.
+  optional. No time zones; the phone's local time is the meaning. The
+  day must be on the calendar, so `2026-02-30` fails.
 - An absent property means the documented default. A notes,
   references or waypoints note needs only `kind`. A work note needs
   `created` too. A deed also needs `status`, a quest `due`, and a
