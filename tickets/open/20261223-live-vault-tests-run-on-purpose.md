@@ -41,10 +41,11 @@ and record its times.
 
 ## Acceptance
 
-- [ ] A record of the broken-note run and the loaded 200 ms runs,
-      before the change.
+- [ ] Before the change, the broken-note run fails. The loaded runs
+      miss the 200 ms bound at a recorded rate.
 - [ ] No test in `packages/schemas/test` skips on a vault path or
-      the host.
+      the host. The root-user skip at `vault-check.test.ts:533` stays:
+      root can read a folder with no read bit.
 - [ ] Each live check has a fixture twin that CI runs.
 - [ ] The live command fails, with a clear message, when the vault is
       missing.
