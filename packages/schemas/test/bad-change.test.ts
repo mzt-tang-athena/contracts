@@ -8,6 +8,7 @@ import {
   dropRejected,
   formatStamp,
   maxAheadMs,
+  migrate,
   migrateCentral,
   parseStamp,
   pendingChanges,
@@ -17,6 +18,7 @@ import {
   rejectedChanges,
   retryRejected,
   rowId,
+  UnsentRejectionError,
   writeCells,
   type Change,
   type Db,
@@ -321,6 +323,39 @@ describe("a client whose push had a bad change", () => {
       expect(rejectedChanges(device.db)).toEqual([]);
     });
   }
+
+  it("refuses a push reply that rejects a change it was not sent, and keeps the batch to send again", () => {
+    const device = phone();
+    writeCells(device.db, device.clock, "tasks", taskId, { title: "mine" });
+    const sent = pendingChanges(device.db);
+    const stranger = fromDesk(base - 1_000, otherId, "title", "not sent");
+    const reply = {
+      accepted: 0,
+      seq: 0,
+      now: base,
+      rejected: [{ change: stranger, reason: "rule", message: "refused" }],
+    };
+
+    expect(() => applyPushResponse(device.db, device.clock, reply, sent)).toThrow(
+      UnsentRejectionError,
+    );
+    expect(pendingChanges(device.db)).toEqual(sent);
+    expect(rejectedChanges(device.db)).toEqual([]);
+  });
+
+  it("repairs a database that an earlier build of migration v3 left without the dropped table", () => {
+    const { db, clock } = phone();
+    db.run("DROP TABLE dropped");
+    migrate(db);
+    const status = fromDesk(base - 2_000, taskId, "status", "active");
+
+    applyPull(db, clock, { changes: [status], seq: 1, now: base });
+    dropRejected(db, rejectedChanges(db)[0]!.id);
+    applyPull(db, clock, { changes: [status], seq: 1, now: base });
+
+    expect(rejectedChanges(db)).toEqual([]);
+    expect(cursor(db)).toBe("1");
+  });
 
   it("restamps an ahead change with the corrected clock, and the next push lands it", () => {
     const athena = central();
