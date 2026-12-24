@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { changeKey } from "./change-key.js";
 import { nodeId } from "./rows.js";
 
 const serverTime = z.number().int().nonnegative();
@@ -7,7 +8,9 @@ export const rejectReasons = ["ahead", "rule", "schema"] as const;
 export type RejectReason = (typeof rejectReasons)[number];
 
 export const rejection = z.object({
-  change: z.unknown(),
+  change: z.unknown().refine((value) => changeKey(value) !== null, {
+    message: "a rejection names the change it refused by stamp, table, row and column",
+  }),
   reason: z.string(),
   message: z.string(),
 });

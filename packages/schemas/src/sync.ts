@@ -1,4 +1,5 @@
 import type { ZodError, ZodType } from "zod";
+import { changeKey } from "./change-key.js";
 import { dateOrDatetime } from "./vocabulary.js";
 import { sha1Hex } from "./hash.js";
 import {
@@ -94,6 +95,7 @@ const migrations: { version: number; statements: string[] }[] = [
         id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL,
         change TEXT NOT NULL, reason TEXT NOT NULL, message TEXT NOT NULL,
         UNIQUE(source,change))`,
+      `CREATE TABLE IF NOT EXISTS dropped(change_key TEXT PRIMARY KEY) WITHOUT ROWID`,
     ],
   },
 ];
@@ -816,13 +818,14 @@ export function applyPull(
   return db.transaction(() => {
     clock.observeServerTime(parsed.now);
     restampPastGuard(db, clock);
-    const { applied, rejected } = takeEach(parsed.changes, (raw) => takeRemote(db, clock, raw));
+    const taken = takeEach(parsed.changes, (raw) => takeRemote(db, clock, raw));
+    const rejected = taken.rejected.filter((rejection) => !wasDropped(db, rejection.change));
     for (const rejection of rejected) keepRejected(db, "pull", rejection);
     db.run(
       "INSERT INTO meta(k,v) VALUES('cursor',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
       String(parsed.seq),
     );
-    return { applied, rejected };
+    return { applied: taken.applied, rejected };
   });
 }
 
@@ -864,10 +867,12 @@ function takeRemote(db: Db, clock: Clock, raw: unknown): Judgement {
   return judged;
 }
 
-function changeKey(value: unknown): string | null {
-  if (typeof value !== "object" || value === null) return null;
-  const { stamp: at, table, row, column } = value as Record<string, unknown>;
-  return JSON.stringify([at, table, row, column]);
+function droppedKey(raw: unknown): string {
+  return changeKey(raw) ?? JSON.stringify(raw);
+}
+
+function wasDropped(db: Db, raw: unknown): boolean {
+  return db.get("SELECT 1 FROM dropped WHERE change_key=?", droppedKey(raw)) !== undefined;
 }
 
 function unlog(db: Db, record: Change): void {
@@ -993,8 +998,11 @@ export function dropRejected(db: Db, id: number): void {
       id,
     );
     if (entry === undefined) return;
-    const record = change.safeParse(JSON.parse(entry.change));
-    if (entry.source === "push" && record.success) {
+    const raw: unknown = JSON.parse(entry.change);
+    const record = change.safeParse(raw);
+    if (entry.source === "pull") {
+      db.run("INSERT OR IGNORE INTO dropped(change_key) VALUES(?)", droppedKey(raw));
+    } else if (record.success) {
       const { table, row, column, stamp: dropped } = record.data;
       const held = db.get<{ stamp: string }>(
         "SELECT stamp FROM clock WHERE tbl=? AND row=? AND col=?",
