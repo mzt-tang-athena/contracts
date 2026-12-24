@@ -290,7 +290,8 @@ describe("a client whose push had a bad change", () => {
 
   for (const [label, rejection] of [
     ["no change", { reason: "rule", message: "refused" }],
-    ["a change that names no cell", { change: null, reason: "rule", message: "refused" }],
+    ["a null change", { change: null, reason: "rule", message: "refused" }],
+    ["a change that names no cell", { change: { value: "mine" }, reason: "rule", message: "refused" }],
   ] as const) {
     it(`refuses a push reply whose rejection has ${label}, and keeps the batch to send again`, () => {
       const device = phone();
