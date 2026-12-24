@@ -1,76 +1,15 @@
-import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   change,
-  listNoteValues,
   listRowFromNote,
   parseFrontmatter,
   taskColumnNames,
   taskNoteValues,
   taskRowFromNote,
   unresolvedPrefix,
-  workKinds,
-  type ListRow,
-  type NoteValues,
-  type RowId,
-  type TaskRow,
 } from "../src/index.js";
-import { bare, expectedListValues, expectedValues, same } from "./note-fixtures.js";
-
-type File = { path: string; text: string };
-
-const idOf = (path: string): RowId => createHash("sha1").update(path).digest("hex").slice(0, 20);
-function mapNotes(files: File[]) {
-  const parsed = files.map((file) => {
-    const name = file.path.split("/").pop()!.replace(/\.md$/, "");
-    const values = parseFrontmatter(`${name}.md`, file.text).values;
-    return { ...file, name, kind: bare(values.kind), values };
-  });
-  const taskIds = new Map<string, RowId>();
-  const listIds = new Map<string, RowId>();
-  for (const note of parsed) {
-    if (note.kind === "lists") listIds.set(note.name, idOf(note.path));
-    else if (workKinds.includes(note.kind as never)) taskIds.set(note.name, idOf(note.path));
-  }
-  const ids = { task: (name: string) => taskIds.get(name), list: (name: string) => listIds.get(name) };
-  const taskNames = new Map([...taskIds].map(([name, id]) => [id, name]));
-  const listNames = new Map([...listIds].map(([name, id]) => [id, name]));
-  const names = { task: (id: RowId) => taskNames.get(id), list: (id: RowId) => listNames.get(id) };
-
-  const tasks: TaskRow[] = [];
-  const lists: ListRow[] = [];
-  const failures: string[] = [];
-  const losses: string[] = [];
-  for (const note of parsed) {
-    const file = `${note.name}.md`;
-    if (note.kind === "lists") {
-      const result = listRowFromNote(file, note.text, idOf(note.path));
-      if (!result.ok) failures.push(`${note.path}: ${result.errors.join("; ")}`);
-      else {
-        lists.push(result.row);
-        const back = listNoteValues(result.row);
-        if (!same(back.values, expectedListValues(note.values))) {
-          losses.push(`${note.path}: list values differ`);
-        }
-        if (back.body !== parseFrontmatter(file, note.text).body) losses.push(`${note.path}: body differs`);
-      }
-    } else {
-      const result = taskRowFromNote(file, note.text, idOf(note.path), ids);
-      if (!result.ok) failures.push(`${note.path}: ${result.errors.join("; ")}`);
-      else {
-        tasks.push(result.row);
-        const back = taskNoteValues(result.row, names);
-        if (!same(back.values, expectedValues(note.values))) {
-          losses.push(`${note.path}: ${JSON.stringify(back.values)} vs ${JSON.stringify(expectedValues(note.values))}`);
-        }
-        if (back.body !== parseFrontmatter(file, note.text).body) losses.push(`${note.path}: body differs`);
-      }
-    }
-  }
-  return { tasks, lists, failures, losses };
-}
+import { expectedValues, same } from "./note-fixtures.js";
+import { idOf, mapNotes, type File } from "./map-notes.js";
 
 const note = (...lines: string[]) => `---\n${lines.join("\n")}\n---\n`;
 
@@ -311,46 +250,5 @@ describe("notes that fail", () => {
 
   it("reports a list note with no created date", () => {
     expect(listRowFromNote("x.md", note('kind: "[[lists]]"'), idOf("x")).ok).toBe(false);
-  });
-});
-
-const vault = join(process.env.HOME ?? "", "vault", "main");
-
-function liveFiles(): File[] {
-  const files: File[] = [];
-  for (const folder of ["Dock", "Tasks", "Deeds"]) {
-    const dir = join(vault, folder);
-    if (!existsSync(dir)) continue;
-    for (const entry of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
-      if (!entry.endsWith(".md")) continue;
-      const path = `${folder}/${entry}`;
-      const text = readFileSync(join(dir, entry), "utf8");
-      const kind = bare(parseFrontmatter(entry, text).values.kind);
-      if ([...workKinds, "lists"].includes(kind)) files.push({ path, text });
-    }
-  }
-  return files;
-}
-
-describe.skipIf(!existsSync(vault))("the live vault maps to rows with no loss", () => {
-  const files = liveFiles();
-  const mapped = mapNotes(files);
-
-  it("finds work notes", () => {
-    expect(mapped.tasks.length).toBeGreaterThan(0);
-  });
-
-  it("gives every task, deed and list note a row", () => {
-    expect(mapped.failures).toEqual([]);
-    expect(mapped.tasks.length + mapped.lists.length).toBe(files.length);
-  });
-
-  it("gives each note name one row", () => {
-    const names = files.map((file) => file.path.split("/").pop());
-    expect(new Set(names).size).toBe(names.length);
-  });
-
-  it("loses no property and no body byte", () => {
-    expect(mapped.losses).toEqual([]);
   });
 });

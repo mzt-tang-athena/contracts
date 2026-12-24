@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -15,14 +15,10 @@ import {
   type NoteFile,
   workKinds,
   type RowId,
-} from "../src/index.js";
-import { openSqlite } from "../src/sqlite.js";
-import { readNoteFiles } from "../src/vault.js";
-import { expectedListValues, expectedValues, same } from "./note-fixtures.js";
-
-const vault = join(process.env.HOME ?? "", "vault", "main");
-const dir = mkdtempSync(join(tmpdir(), "live-import-"));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+} from "../../src/index.js";
+import { openSqlite } from "../../src/sqlite.js";
+import { readNoteFiles } from "../../src/vault.js";
+import { expectedListValues, expectedValues, same } from "../note-fixtures.js";
 
 function rowsByName(db: Db): string[] {
   const names = new Map<string, string>();
@@ -45,7 +41,15 @@ function rowsByName(db: Db): string[] {
   return out.sort();
 }
 
-describe.skipIf(!existsSync(vault))("the live vault round trips with no loss", () => {
+export function roundTripSuite(title: string, vault: string): void {
+  describe(title, () => {
+    const dir = mkdtempSync(join(tmpdir(), "round-trip-"));
+    afterAll(() => rmSync(dir, { recursive: true, force: true }));
+    declareTests(vault, dir);
+  });
+}
+
+function declareTests(vault: string, dir: string): void {
   let files: NoteFile[];
   let plan: ReturnType<typeof planImport>;
   let db: ReturnType<typeof openSqlite>;
@@ -57,7 +61,7 @@ describe.skipIf(!existsSync(vault))("the live vault round trips with no loss", (
   beforeAll(() => {
     files = readNoteFiles(vault);
     plan = planImport(files);
-    db = openSqlite(join(dir, "live.db"));
+    db = openSqlite(join(dir, "vault.db"));
     clock = new Clock(db, "athena");
     report = importNotes(db, clock, files);
     exported = exportNotes(db);
@@ -126,4 +130,4 @@ describe.skipIf(!existsSync(vault))("the live vault round trips with no loss", (
     expect(exported.notes.every((item) => /^(Tasks|Deeds)\//.test(item.path))).toBe(true);
     db.close();
   });
-});
+}

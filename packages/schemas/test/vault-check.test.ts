@@ -1,6 +1,5 @@
 import {
   chmodSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -581,36 +580,5 @@ describe("runCli", () => {
     expect(runCli(["--nope"], "", root).code).toBe(2);
     expect(runCli([join(root, "missing.md")], "", root).code).toBe(2);
     expect(runCli(["--vault", join(root, "missing"), root], "", root).code).toBe(2);
-  });
-});
-
-const liveVault = "/home/monkey/vault/main";
-
-describe.skipIf(!existsSync(liveVault))("live vault", () => {
-  it("checks one agent note in under 200 ms, vault walk included", () => {
-    const proposed = `---\nkind: "[[agents]]"\ncreated: 2026-11-26\ncategories: "[[work]]"\ntypes: "[[mstack]]"\n---\n`;
-    const started = performance.now();
-    const result = runCli(
-      ["--stdin", "--path", "Agents/proposed.md", "--vault", liveVault],
-      proposed,
-    );
-    const elapsed = performance.now() - started;
-    expect(result.code).toBe(0);
-    expect(result.stdout).toBe("");
-    expect(elapsed).toBeLessThan(200);
-  });
-
-  it("sweeps the live vault root", () => {
-    const result = runCli([liveVault, "--warn"], "");
-    expect(result.code).toBe(0);
-    for (const line of result.stdout.trim().split("\n")) {
-      if (line === "") continue;
-      expect(line).toMatch(/^[^:]+: [^:]+: /);
-    }
-  });
-
-  it("finds no malformed operator note in the live vault, agent mode included", () => {
-    const result = runCli([liveVault, "--agent", "--block"], "");
-    expect(result.code).toBe(0);
   });
 });
