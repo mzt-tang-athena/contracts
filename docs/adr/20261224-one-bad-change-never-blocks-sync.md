@@ -97,3 +97,39 @@ to a rejected list with a reason, and the rest land.
   schemas 0.13.0.
 - A stamp less than a day ahead still passes the guard. It wins over
   later edits until real time catches up, as before.
+
+## Amendment, 2026-12-25: a dropped change stays dropped
+
+A dropped pull change came back. A push-source drop clears the cursor.
+The full pull that follows delivers every change again, the dropped
+one too. `applyPull` refused it again and parked it again.
+
+- **Tombstone.** Dropping a pull change keeps its identity in a local
+  `dropped` table: its stamp, table, row and column. For a change with
+  no such identity, the table keeps its JSON text. `applyPull` never parks a
+  change it finds there, and leaves it out of `rejected` in its result.
+- **The cell still follows the server.** The tombstone stops only the
+  park. A dropped change that a later pull can apply lands, as any
+  other server change does. The user gave up waiting on it. The server
+  holds it, so taking it brings the device back in line.
+- **`migrate` makes the table on every run.** Schemas 0.13.0 was not
+  published, so no v4 exists. `migrate` runs `CREATE TABLE IF NOT
+  EXISTS dropped` outside the version gate. A dev db that ran an
+  earlier build of v3 gains the table on its next open.
+- **A push reply names each refused change.** Each entry in
+  `rejected` carries the change it refused, with a string stamp,
+  table, row and column. A reply that breaks this fails to parse.
+- **A push reply rejects only changes the client sent.** A rejection
+  that matches none of the sent batch makes `applyPushResponse` throw
+  `UnsentRejectionError` before it writes anything. The batch stays
+  pending. A server that keeps naming a stranger change holds back the
+  push, and the error says why. Marking the batch pushed would lose
+  the refused edit with nothing for the user to act on.
+
+Options we rejected:
+
+- **Keep the parked row and flag it dropped.** The `rejected` table
+  keys a change by its JSON text, which a newer server may write in
+  another order. A tombstone keyed by identity does not depend on it.
+- **Never apply a dropped change.** The device would differ from the
+  server on that cell for good, with nothing left to show the user.
