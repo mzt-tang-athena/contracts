@@ -93,3 +93,11 @@ free of Node modules.
 The import gives an imported next occurrence the id `nextRepeatId` would
 give it, so untick and a second tick find it. ADR `20261215-import-row-ids`
 holds the rule.
+
+## Amendment, 2026-12-24: one bad change
+
+A refused change no longer fails its whole push or pull. The core
+rejects that change alone, with a reason, and the rest land. A refused
+local write through `writeCells`, `tickTask` or `untickTask` still
+rolls back its transaction. ADR `20261224-one-bad-change-never-blocks-sync`
+holds the rule.

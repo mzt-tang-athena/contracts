@@ -1,4 +1,4 @@
-import type { ZodType } from "zod";
+import type { ZodError, ZodType } from "zod";
 import { dateOrDatetime } from "./vocabulary.js";
 import { sha1Hex } from "./hash.js";
 import {
@@ -10,6 +10,7 @@ import {
   nodeId,
   parseStamp,
   rowId,
+  stamp,
   taskColumnNames,
   taskColumns,
   taskRow,
@@ -24,7 +25,7 @@ import type {
   TaskRow,
 } from "./rows.js";
 import { pullResponse, pushResponse } from "./wire.js";
-import type { PullResponse, PushResponse } from "./wire.js";
+import type { PullResponse, PushResponse, RejectReason, Rejection } from "./wire.js";
 import type { DateOrDatetime } from "./vocabulary.js";
 
 export type DbValue = string | number | null;
@@ -86,6 +87,15 @@ const migrations: { version: number; statements: string[] }[] = [
     version: 2,
     statements: [`ALTER TABLE tasks ADD COLUMN makes TEXT`],
   },
+  {
+    version: 3,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS rejected(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL,
+        change TEXT NOT NULL, reason TEXT NOT NULL, message TEXT NOT NULL,
+        UNIQUE(source,change))`,
+    ],
+  },
 ];
 
 /** Create the local task, list, clock and log tables. Safe to run again. */
@@ -123,6 +133,7 @@ export class Clock {
   private ms: number;
   private counter: number;
   private offsetMs: number;
+  private latestSeen: Stamp | null;
 
   constructor(db: Db, node: string, options: { now?: () => number } = {}) {
     this.db = db;
@@ -134,10 +145,39 @@ export class Clock {
     this.counter = parts[1];
     const offset = db.get<{ v: string }>("SELECT v FROM meta WHERE k='offset'");
     this.offsetMs = offset === undefined ? 0 : Number(offset.v);
+    const seen = db.get<{ v: string }>("SELECT v FROM meta WHERE k='seen'");
+    this.latestSeen = seen === undefined ? null : (seen.v as Stamp);
   }
 
   get offset(): number {
     return this.offsetMs;
+  }
+
+  get lastSeen(): Stamp | null {
+    return this.latestSeen;
+  }
+
+  correctedWall(): number {
+    return this.now() + this.offsetMs;
+  }
+
+  isPastGuard(): boolean {
+    return this.ms > this.correctedWall() + maxAheadMs;
+  }
+
+  rewindPastGuard(floor: Stamp | null): boolean {
+    if (!this.isPastGuard()) return false;
+    const wall = this.correctedWall();
+    const kept = floor === null ? null : parseStamp(floor);
+    if (kept !== null && kept.ms >= wall) {
+      this.ms = kept.ms;
+      this.counter = kept.counter;
+    } else {
+      this.ms = wall;
+      this.counter = 0;
+    }
+    this.saveClock();
+    return true;
   }
 
   /** Learn the gap between this device and athena's clock. */
@@ -151,7 +191,7 @@ export class Clock {
 
   /** A stamp for a new change, using the corrected wall clock. */
   tick(): Stamp {
-    const wall = this.now() + this.offsetMs;
+    const wall = this.correctedWall();
     if (wall > this.ms) {
       this.ms = wall;
       this.counter = 0;
@@ -164,7 +204,11 @@ export class Clock {
 
   /** Move past a remote stamp, refusing one far ahead of the corrected clock. */
   seen(remote: Stamp): void {
-    checkStampAhead(remote, this.now() + this.offsetMs);
+    checkStampAhead(remote, this.correctedWall());
+    if (this.latestSeen === null || remote > this.latestSeen) {
+      this.latestSeen = remote;
+      this.saveMeta("seen", remote);
+    }
     const parts = parseStamp(remote);
     if (
       parts.ms > this.ms ||
@@ -265,33 +309,14 @@ const ruleColumns = new Set(["kind", "status", "makes", "due"]);
 /** Apply one change if its stamp is later than the cell's stamp. */
 export function applyCell(db: Db, record: Change): boolean {
   columnSchema(record.table, record.column);
-  const have = db.get<{ stamp: string }>(
-    "SELECT stamp FROM clock WHERE tbl=? AND row=? AND col=?",
-    record.table,
-    record.row,
-    record.column,
-  );
-  if (have !== undefined && have.stamp >= record.stamp) return false;
-  if (record.table === "tasks" && ruleColumns.has(record.column)) {
-    const row = db.get<{
-      kind: string | null;
-      status: string | null;
-      makes: string | null;
-      due: string | null;
-    }>("SELECT kind, status, makes, due FROM tasks WHERE id=?", record.row) ?? {
-      kind: null,
-      status: null,
-      makes: null,
-      due: null,
-    };
-    const refused = cellRuleError(record.table, record.column, record.value, {
-      kind: row.kind as CellRuleRow["kind"],
-      status: row.status as CellRuleRow["status"],
-      makes: row.makes as CellRuleRow["makes"],
-      due: row.due,
-    } as CellRuleRow);
-    if (refused !== null) throw new Error(refused);
-  }
+  if (isStale(db, record)) return false;
+  const refused = ruleRefusal(db, record);
+  if (refused !== null) throw new Error(refused);
+  writeCell(db, record);
+  return true;
+}
+
+function writeCell(db: Db, record: Change): void {
   db.run(`INSERT OR IGNORE INTO ${record.table}(id) VALUES(?)`, record.row);
   db.run(
     `UPDATE ${record.table} SET ${record.column}=? WHERE id=?`,
@@ -305,7 +330,74 @@ export function applyCell(db: Db, record: Change): boolean {
     record.column,
     record.stamp,
   );
-  return true;
+}
+
+function isStale(db: Db, record: Change): boolean {
+  const have = db.get<{ stamp: string }>(
+    "SELECT stamp FROM clock WHERE tbl=? AND row=? AND col=?",
+    record.table,
+    record.row,
+    record.column,
+  );
+  return have !== undefined && have.stamp >= record.stamp;
+}
+
+function ruleRefusal(db: Db, record: Change): string | null {
+  if (record.table !== "tasks" || !ruleColumns.has(record.column)) return null;
+  const row = db.get<{
+    kind: string | null;
+    status: string | null;
+    makes: string | null;
+    due: string | null;
+  }>("SELECT kind, status, makes, due FROM tasks WHERE id=?", record.row) ?? {
+    kind: null,
+    status: null,
+    makes: null,
+    due: null,
+  };
+  return cellRuleError(record.table, record.column, record.value, {
+    kind: row.kind as CellRuleRow["kind"],
+    status: row.status as CellRuleRow["status"],
+    makes: row.makes as CellRuleRow["makes"],
+    due: row.due,
+  } as CellRuleRow);
+}
+
+type Judgement =
+  | { verdict: "apply" | "stale"; change: Change }
+  | { verdict: "reject"; reason: RejectReason; message: string; stamp: Stamp | null };
+
+function describeIssues(error: ZodError): string {
+  return error.issues
+    .map((issue) => [...issue.path.map(String), issue.message].join(": "))
+    .join("; ");
+}
+
+function withinGuard(value: unknown, nowMs: number): Stamp | null {
+  const parsed = stamp.safeParse(value);
+  if (!parsed.success) return null;
+  return parseStamp(parsed.data).ms > nowMs + maxAheadMs ? null : parsed.data;
+}
+
+function judge(db: Db, raw: unknown, nowMs: number): Judgement {
+  const parsed = change.safeParse(raw);
+  const rawStamp =
+    typeof raw === "object" && raw !== null ? (raw as { stamp?: unknown }).stamp : undefined;
+  const refuse = (reason: RejectReason, message: string): Judgement => ({
+    verdict: "reject",
+    reason,
+    message,
+    stamp: withinGuard(rawStamp, nowMs),
+  });
+  if (!parsed.success) return refuse("schema", describeIssues(parsed.error));
+  const record = parsed.data;
+  if (withinGuard(record.stamp, nowMs) === null) {
+    return refuse("ahead", new StampAheadError(record.stamp, nowMs).message);
+  }
+  if (isStale(db, record)) return { verdict: "stale", change: record };
+  const refused = ruleRefusal(db, record);
+  if (refused !== null) return refuse("rule", refused);
+  return { verdict: "apply", change: record };
 }
 
 export type TaskRowPatch = Partial<Omit<TaskRow, "id">>;
@@ -611,17 +703,21 @@ function maxSeq(db: Db): number {
   return row === undefined ? 0 : Number(row.s);
 }
 
+export type PushResult = { accepted: number; seq: number; rejected?: Rejection[] };
+
 /** The athena side of a push: record the feed and merge the changes. */
 export function recordPush(
   db: Db,
-  changes: readonly Change[],
+  changes: readonly unknown[],
   options: { now?: () => number } = {},
-): { accepted: number; seq: number } {
+): PushResult {
   const now = options.now ?? Date.now;
-  for (const record of changes) checkStampAhead(record.stamp, now());
   let accepted = 0;
-  db.transaction(() => {
-    for (const record of changes) {
+  const rejected = db.transaction(() =>
+    takeEach(changes, (raw) => {
+      const judged = judge(db, raw, now());
+      if (judged.verdict === "reject") return judged;
+      const record = judged.change;
       const stored = db.get<{ seq: number }>(
         "SELECT seq FROM changes WHERE stamp=? AND tbl=? AND row=? AND col=?",
         record.stamp,
@@ -641,10 +737,12 @@ export function recordPush(
         );
         accepted++;
       }
-      applyCell(db, record);
-    }
-  });
-  return { accepted, seq: maxSeq(db) };
+      if (judged.verdict === "apply") writeCell(db, record);
+      return judged;
+    }).rejected,
+  );
+  const seq = maxSeq(db);
+  return rejected.length === 0 ? { accepted, seq } : { accepted, seq, rejected };
 }
 
 /** The athena side of a pull: the feed after `since`, excluding `node`. */
@@ -690,30 +788,230 @@ export function applyPushResponse(
   sent: readonly Change[],
 ): void {
   const parsed = pushResponse.parse(response);
+  const refused = new Map(parsed.rejected.map((entry) => [changeKey(entry.change), entry]));
   db.transaction(() => {
     clock.observeServerTime(parsed.now);
-    markPushedIn(db, sent);
+    for (const record of sent) {
+      const rejection = refused.get(changeKey(record));
+      if (rejection === undefined) {
+        markPushedIn(db, [record]);
+      } else if (rejection.reason !== "ahead") {
+        unlog(db, record);
+        keepRejected(db, "push", { ...rejection, change: record });
+      }
+    }
+    restampPastGuard(db, clock);
   });
 }
+
+export type PullResult = { applied: number; rejected: Rejection[] };
 
 /** Apply a pull reply in one transaction, learning the offset and cursor. */
 export function applyPull(
   db: Db,
   clock: Clock,
   response: PullResponse,
-): number {
+): PullResult {
   const parsed = pullResponse.parse(response);
-  let applied = 0;
-  db.transaction(() => {
+  return db.transaction(() => {
     clock.observeServerTime(parsed.now);
-    for (const record of parsed.changes) {
-      clock.seen(record.stamp);
-      if (applyCell(db, record)) applied++;
-    }
+    restampPastGuard(db, clock);
+    const { applied, rejected } = takeEach(parsed.changes, (raw) => takeRemote(db, clock, raw));
+    for (const rejection of rejected) keepRejected(db, "pull", rejection);
     db.run(
       "INSERT INTO meta(k,v) VALUES('cursor',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
       String(parsed.seq),
     );
+    return { applied, rejected };
   });
-  return applied;
+}
+
+type Refused = { at: number; raw: unknown; judged: Extract<Judgement, { verdict: "reject" }> };
+
+function takeEach(
+  raws: readonly unknown[],
+  take: (raw: unknown) => Judgement,
+): { applied: number; rejected: Rejection[] } {
+  let applied = 0;
+  const run = (at: number, raw: unknown): Refused[] => {
+    const judged = take(raw);
+    if (judged.verdict === "apply") applied++;
+    return judged.verdict === "reject" ? [{ at, raw, judged }] : [];
+  };
+  const first = raws.flatMap((raw, at) => run(at, raw));
+  const settled = first.filter((entry) => entry.judged.reason !== "rule");
+  let waiting = first.filter((entry) => entry.judged.reason === "rule");
+  while (waiting.length > 0) {
+    const still = waiting.flatMap((entry) => run(entry.at, entry.raw));
+    const stuck = still.length === waiting.length;
+    waiting = still;
+    if (stuck) break;
+  }
+  const rejected = [...settled, ...waiting]
+    .sort((left, right) => left.at - right.at)
+    .map(({ raw, judged }) => ({ change: raw, reason: judged.reason, message: judged.message }));
+  return { applied, rejected };
+}
+
+function takeRemote(db: Db, clock: Clock, raw: unknown): Judgement {
+  const judged = judge(db, raw, clock.correctedWall());
+  if (judged.verdict === "reject") {
+    if (judged.stamp !== null) clock.seen(judged.stamp);
+    return judged;
+  }
+  clock.seen(judged.change.stamp);
+  if (judged.verdict === "apply") writeCell(db, judged.change);
+  return judged;
+}
+
+function changeKey(value: unknown): string | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { stamp: at, table, row, column } = value as Record<string, unknown>;
+  return JSON.stringify([at, table, row, column]);
+}
+
+function unlog(db: Db, record: Change): void {
+  db.run(
+    "DELETE FROM log WHERE stamp=? AND tbl=? AND row=? AND col=?",
+    record.stamp,
+    record.table,
+    record.row,
+    record.column,
+  );
+}
+
+function firstStampAfter(ms: number): string {
+  return String(ms + 1).padStart(13, "0");
+}
+
+function restampPastGuard(db: Db, clock: Clock): void {
+  if (!clock.isPastGuard()) return;
+  const bound = firstStampAfter(clock.correctedWall() + maxAheadMs);
+  const latest = (sql: string) => db.get<{ s: string | null }>(sql, bound)?.s ?? null;
+  const known = [
+    latest("SELECT MAX(stamp) AS s FROM clock WHERE stamp<?"),
+    latest("SELECT MAX(stamp) AS s FROM log WHERE stamp<?"),
+    clock.lastSeen !== null && clock.lastSeen < bound ? clock.lastSeen : null,
+  ].filter((value): value is string => value !== null);
+  const floor = known.length === 0 ? null : (known.sort().at(-1) as Stamp);
+  clock.rewindPastGuard(floor);
+  const ahead = db.all<LogRow>(
+    "SELECT stamp,tbl,row,col,val,node FROM log WHERE pushed=0 AND stamp>=? ORDER BY stamp",
+    bound,
+  );
+  for (const entry of ahead) {
+    const fresh = clock.tick();
+    db.run(
+      "DELETE FROM log WHERE stamp=? AND tbl=? AND row=? AND col=?",
+      entry.stamp,
+      entry.tbl,
+      entry.row,
+      entry.col,
+    );
+    db.run(
+      "INSERT INTO log(stamp,tbl,row,col,val,node,pushed) VALUES(?,?,?,?,?,?,0)",
+      fresh,
+      entry.tbl,
+      entry.row,
+      entry.col,
+      entry.val,
+      clock.node,
+    );
+    db.run(
+      "UPDATE clock SET stamp=? WHERE tbl=? AND row=? AND col=? AND stamp=?",
+      fresh,
+      entry.tbl,
+      entry.row,
+      entry.col,
+      entry.stamp,
+    );
+  }
+}
+
+export type RejectedSource = "pull" | "push";
+export type RejectedChange = Rejection & { id: number; source: RejectedSource };
+
+function keepRejected(db: Db, source: RejectedSource, rejection: Rejection): void {
+  db.run(
+    "INSERT INTO rejected(source,change,reason,message) VALUES(?,?,?,?) ON CONFLICT(source,change) DO UPDATE SET reason=excluded.reason, message=excluded.message",
+    source,
+    JSON.stringify(rejection.change),
+    rejection.reason,
+    rejection.message,
+  );
+}
+
+export function rejectedChanges(db: Db): RejectedChange[] {
+  return db
+    .all<{ id: number; source: RejectedSource; change: string; reason: string; message: string }>(
+      "SELECT id,source,change,reason,message FROM rejected ORDER BY id",
+    )
+    .map((entry) => ({ ...entry, change: JSON.parse(entry.change) as unknown }));
+}
+
+export function retryRejected(db: Db, clock: Clock, id: number): boolean {
+  return db.transaction(() => {
+    const entry = db.get<{ source: RejectedSource; change: string }>(
+      "SELECT source, change FROM rejected WHERE id=?",
+      id,
+    );
+    if (entry === undefined) return false;
+    const raw: unknown = JSON.parse(entry.change);
+    if (entry.source === "push") {
+      const record = change.safeParse(raw);
+      if (!record.success) return false;
+      db.run(
+        "INSERT OR IGNORE INTO log(stamp,tbl,row,col,val,node,pushed) VALUES(?,?,?,?,?,?,0)",
+        record.data.stamp,
+        record.data.table,
+        record.data.row,
+        record.data.column,
+        JSON.stringify(record.data.value),
+        record.data.node,
+      );
+    } else {
+      const judged = takeRemote(db, clock, raw);
+      if (judged.verdict === "reject") {
+        db.run(
+          "UPDATE rejected SET reason=?, message=? WHERE id=?",
+          judged.reason,
+          judged.message,
+          id,
+        );
+        return false;
+      }
+    }
+    db.run("DELETE FROM rejected WHERE id=?", id);
+    return true;
+  });
+}
+
+export function dropRejected(db: Db, id: number): void {
+  db.transaction(() => {
+    const entry = db.get<{ source: RejectedSource; change: string }>(
+      "SELECT source, change FROM rejected WHERE id=?",
+      id,
+    );
+    if (entry === undefined) return;
+    const record = change.safeParse(JSON.parse(entry.change));
+    if (entry.source === "push" && record.success) {
+      const { table, row, column, stamp: dropped } = record.data;
+      const held = db.get<{ stamp: string }>(
+        "SELECT stamp FROM clock WHERE tbl=? AND row=? AND col=?",
+        table,
+        row,
+        column,
+      );
+      if (held?.stamp === dropped) {
+        db.run("DELETE FROM clock WHERE tbl=? AND row=? AND col=?", table, row, column);
+        db.run(
+          `UPDATE ${table} SET ${column}=? WHERE id=?`,
+          column === "deleted" ? 0 : null,
+          row,
+        );
+      }
+      db.run("DELETE FROM meta WHERE k='cursor'");
+    }
+    db.run("DELETE FROM rejected WHERE id=?", id);
+  });
 }
