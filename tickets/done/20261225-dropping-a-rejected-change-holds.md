@@ -36,10 +36,22 @@ migration v3 in place, since v3 is not published either.
 
 ## Acceptance
 
-- [ ] A test fails when `dropRejected` keeps the cursor after a push-source drop.
-- [ ] A pull change the user dropped is not parked again after a full pull.
-- [ ] A push-source drop still gives the cell the server's value.
-- [ ] A push reply whose rejection names no change fails to parse at the wire boundary, with an error that names the field.
-- [ ] Each fix has a test that fails without it.
+- [x] A test fails when `dropRejected` keeps the cursor after a push-source drop.
+- [x] A pull change the user dropped is not parked again after a full pull.
+- [x] A push-source drop still gives the cell the server's value.
+- [x] A push reply whose rejection names no change fails to parse at the wire boundary, with an error that names the field.
+- [x] Each fix has a test that fails without it.
 
 ## Outcome
+
+PR #48. Dropping a pull change now keeps a tombstone keyed by the
+change's stamp, table, row and column in a new `dropped` table, added
+to migration v3 in place. `applyPull` never parks a tombstoned change
+again, and still applies it once the row allows it. A push reply
+rejection must name its change by stamp, table, row and column, or the
+reply fails to parse at `rejected.N.change`. A new test drops a
+push-source change on a device that has pulled, so it fails without the
+cursor clear. ADR `20261224-one-bad-change-never-blocks-sync` has a
+dated amendment. A local db that already ran main's v3 has no `dropped`
+table. No tag or app took that v3, so only a dev db made from main
+needs a rebuild.
