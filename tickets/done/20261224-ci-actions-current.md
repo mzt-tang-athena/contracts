@@ -3,7 +3,7 @@ title: CI runs current actions, cancels stale runs and passes npm audit
 created: 2026-12-24
 priority: normal
 assignee: work-laptop
-pr:
+pr: 46
 depends: []
 ---
 
@@ -29,13 +29,23 @@ the workflows' jobs, steps and Node version as they are, and add no job.
 
 ## Acceptance
 
-- [ ] `ci.yml` and `publish.yml` use `actions/checkout@v7` and `actions/setup-node@v7` in every job
-- [ ] `ci.yml` has the template's `on` triggers and concurrency block
-- [ ] The PR adds no job, and every job still sets up Node 26
-- [ ] `npm audit` reports no critical or high finding
-- [ ] The tests, typecheck, build and package check pass on the new lockfile
-- [ ] The first CI run on the PR is green
+- [x] `ci.yml` and `publish.yml` use `actions/checkout@v7` and `actions/setup-node@v7` in every job
+- [x] `ci.yml` has the template's `on` triggers and concurrency block
+- [x] The PR adds no job, and every job still sets up Node 26
+- [x] `npm audit` reports no critical or high finding
+- [x] The tests, typecheck, build and package check pass on the new lockfile
+- [x] The first CI run on the PR is green
 
 ## Outcome
 
-(filled in before moving to done/)
+Contracts PR 46.
+
+- All 8 checkout and setup-node steps use v7. The five jobs keep Node 26
+  and the PR adds none.
+- `ci.yml` copies the template's `on` and `concurrency` blocks, so a
+  branch with a PR runs once and a new push cancels the older run.
+- `npm audit fix --package-lock-only` moved vite from 8.3.4 to 8.4.5,
+  with rolldown, postcss and source-map-js following. `package.json`
+  and vitest 4.1.12 did not change. `npm audit` reports 0
+  vulnerabilities.
+- `scripts/gate.sh full` passes on the new lockfile.
