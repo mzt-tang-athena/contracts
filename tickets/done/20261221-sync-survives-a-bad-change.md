@@ -37,10 +37,22 @@ as the error asks, does not help.
 
 ## Acceptance
 
-- [ ] A pull with one bad change lands every other change.
-- [ ] A push with one ahead stamp lands every other change.
-- [ ] The cursor moves past a bad change, and a later pull works.
-- [ ] Each rejected change keeps its reason where a client can read it.
-- [ ] Tests cover a throwing cell rule, a schema error and an ahead stamp.
+- [x] A pull with one bad change lands every other change.
+- [x] A push with one ahead stamp lands every other change.
+- [x] The cursor moves past a bad change, and a later pull works.
+- [x] Each rejected change keeps its reason where a client can read it.
+- [x] Tests cover a throwing cell rule, a schema error and an ahead stamp.
 
 ## Outcome
+
+PR #47. The core judges each change on its own: applied, stale, or
+rejected as `ahead`, `rule` or `schema`. `recordPush` names its
+rejections in the push reply, and leaves out an empty list so older
+apps still read a clean reply. `applyPull` keeps its rejections in a
+new local `rejected` table and moves the cursor. A client restamps an
+`ahead` change and heals its clock at the next sync. It parks any other
+change for the user, who can retry or drop it. ADR
+`20261224-one-bad-change-never-blocks-sync` records the choice. Schemas
+moves to 0.13.0; the operator tags it. athena takes 0.13.0 before the
+app does. The app's half is monkey-tasks
+`20261221-sync-client-survives-a-bad-change`.
