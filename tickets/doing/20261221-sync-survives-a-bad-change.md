@@ -3,7 +3,7 @@ title: One bad change cannot block sync
 created: 2026-12-21
 priority: high
 assignee: work-laptop
-pr:
+pr: 47
 depends: []
 ---
 

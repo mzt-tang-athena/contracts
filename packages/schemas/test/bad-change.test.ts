@@ -1,0 +1,278 @@
+import { describe, expect, it } from "vitest";
+import {
+  applyPull,
+  applyPushResponse,
+  Clock,
+  dropRejected,
+  formatStamp,
+  maxAheadMs,
+  migrateCentral,
+  parseStamp,
+  pendingChanges,
+  pushRequest,
+  pushResponse,
+  recordPush,
+  rejectedChanges,
+  retryRejected,
+  rowId,
+  writeCells,
+  type Change,
+  type Db,
+} from "../src/index.js";
+import { openSqlite } from "../src/sqlite.js";
+
+const base = 1_800_000_000_000;
+const twoDays = 2 * maxAheadMs;
+const taskId = rowId.parse("0123456789abcdef0123");
+const otherId = rowId.parse("fedcba9876543210fedc");
+
+function fromDesk(
+  ms: number,
+  row: string,
+  column: string,
+  value: unknown,
+): Change {
+  return {
+    stamp: formatStamp({ ms, counter: 0, node: "desk" }),
+    table: "tasks",
+    row,
+    column,
+    value,
+    node: "desk",
+  } as Change;
+}
+
+function phone(skew = { ms: 0 }) {
+  const now = { v: base };
+  const db = openSqlite(":memory:");
+  const clock = new Clock(db, "phone", { now: () => now.v + skew.ms });
+  return { db, clock, now, skew };
+}
+
+function central() {
+  const db = openSqlite(":memory:");
+  migrateCentral(db);
+  return db;
+}
+
+function feed(db: Db): string[] {
+  return db
+    .all<{ stamp: string; col: string }>("SELECT stamp, col FROM changes ORDER BY seq")
+    .map((entry) => `${entry.col}@${entry.stamp}`);
+}
+
+function cell(db: Db, row: string, column: string): unknown {
+  return db.get<Record<string, unknown>>(`SELECT ${column} AS v FROM tasks WHERE id=?`, row)?.v;
+}
+
+function cursor(db: Db): string | undefined {
+  return db.get<{ v: string }>("SELECT v FROM meta WHERE k='cursor'")?.v;
+}
+
+const goodBefore = fromDesk(base - 3_000, taskId, "kind", "tasks");
+const goodAfter = fromDesk(base - 1_000, otherId, "title", "Buy milk");
+
+describe("a pull with one bad change", () => {
+  const bad: Record<string, Change> = {
+    rule: fromDesk(base - 2_000, taskId, "status", "active"),
+    schema: fromDesk(base - 2_000, taskId, "colour", "red"),
+    ahead: fromDesk(base + twoDays, taskId, "title", "from a clock two days ahead"),
+  };
+  const messages: Record<string, string> = {
+    rule: "only a deed has a status",
+    schema: "tasks has no column colour",
+    ahead: "more than a day ahead",
+  };
+
+  for (const reason of ["rule", "schema", "ahead"] as const) {
+    it(`lands every other change and keeps the ${reason} one with its reason`, () => {
+      const { db, clock } = phone();
+      const result = applyPull(db, clock, {
+        changes: [goodBefore, bad[reason], goodAfter],
+        seq: 3,
+        now: base,
+      });
+
+      expect(result.applied).toBe(2);
+      expect(cell(db, taskId, "kind")).toBe("tasks");
+      expect(cell(db, otherId, "title")).toBe("Buy milk");
+      expect(cursor(db)).toBe("3");
+      const kept = rejectedChanges(db);
+      expect(kept).toEqual([
+        expect.objectContaining({ source: "pull", reason, change: bad[reason] }),
+      ]);
+      expect(kept[0]?.message).toContain(messages[reason]);
+      expect(result.rejected).toEqual([
+        expect.objectContaining({ reason, change: bad[reason] }),
+      ]);
+    });
+  }
+
+  it("moves the cursor past the bad change so a later pull works", () => {
+    const { db, clock } = phone();
+    applyPull(db, clock, { changes: [goodBefore, bad.rule], seq: 2, now: base });
+    const later = fromDesk(base + 1_000, taskId, "title", "Pay rent");
+    const result = applyPull(db, clock, { changes: [later], seq: 3, now: base + 1_000 });
+
+    expect(result).toEqual({ applied: 1, rejected: [] });
+    expect(cell(db, taskId, "title")).toBe("Pay rent");
+    expect(cursor(db)).toBe("3");
+    expect(rejectedChanges(db)).toHaveLength(1);
+  });
+
+  it("keeps one entry when the same bad change arrives twice", () => {
+    const { db, clock } = phone();
+    applyPull(db, clock, { changes: [bad.schema], seq: 1, now: base });
+    applyPull(db, clock, { changes: [bad.schema], seq: 1, now: base });
+    expect(rejectedChanges(db)).toHaveLength(1);
+  });
+
+  it("applies a kept change on retry once the row allows it", () => {
+    const { db, clock } = phone();
+    const status = fromDesk(base - 2_000, taskId, "status", "active");
+    applyPull(db, clock, { changes: [status], seq: 1, now: base });
+    applyPull(db, clock, {
+      changes: [fromDesk(base - 3_000, taskId, "kind", "deeds")],
+      seq: 2,
+      now: base,
+    });
+    const [kept] = rejectedChanges(db);
+
+    expect(retryRejected(db, clock, kept!.id)).toBe(true);
+    expect(cell(db, taskId, "status")).toBe("active");
+    expect(rejectedChanges(db)).toEqual([]);
+  });
+
+  it("orders a later local edit after a kept change", () => {
+    const { db, clock } = phone();
+    const status = fromDesk(base + 60_000, taskId, "status", "active");
+    applyPull(db, clock, { changes: [status], seq: 1, now: base });
+    expect(clock.tick() > status.stamp).toBe(true);
+  });
+});
+
+describe("a push with one bad change", () => {
+  it("lands every other change and names the ahead one", () => {
+    const athena = central();
+    const ahead = fromDesk(base + twoDays, taskId, "title", "from a clock two days ahead");
+    const result = recordPush(athena, [goodBefore, ahead, goodAfter], { now: () => base });
+
+    expect(result.accepted).toBe(2);
+    expect(feed(athena)).toEqual([
+      `kind@${goodBefore.stamp}`,
+      `title@${goodAfter.stamp}`,
+    ]);
+    expect(result.rejected).toEqual([
+      { change: ahead, reason: "ahead", message: expect.stringContaining("more than a day ahead") },
+    ]);
+  });
+
+  it("lands every other change and names the one a cell rule refuses", () => {
+    const athena = central();
+    const status = fromDesk(base - 2_000, taskId, "status", "active");
+    const result = recordPush(athena, [goodBefore, status, goodAfter], { now: () => base });
+
+    expect(result.accepted).toBe(2);
+    expect(cell(athena, taskId, "status")).toBeNull();
+    expect(result.rejected).toEqual([
+      { change: status, reason: "rule", message: "only a deed has a status" },
+    ]);
+  });
+
+  it("lands every other change and names the one the schema refuses", () => {
+    const athena = central();
+    const colour = fromDesk(base - 2_000, taskId, "colour", "red");
+    const request = pushRequest.parse({ node: "desk", changes: [goodBefore, colour, goodAfter] });
+    const result = recordPush(athena, request.changes, { now: () => base });
+
+    expect(result.accepted).toBe(2);
+    expect(result.rejected).toEqual([
+      { change: colour, reason: "schema", message: expect.stringContaining("tasks has no column colour") },
+    ]);
+  });
+
+  it("answers a clean push in the shape an older client reads", () => {
+    const athena = central();
+    const result = recordPush(athena, [goodBefore], { now: () => base });
+    expect(Object.keys(result).sort()).toEqual(["accepted", "seq"]);
+  });
+});
+
+describe("a client whose push had a bad change", () => {
+  function push(athena: Db, db: Db, clock: Clock, now: number): number {
+    const sent = pendingChanges(db);
+    const result = recordPush(athena, sent, { now: () => now });
+    applyPushResponse(db, clock, { ...result, now }, sent);
+    return result.accepted;
+  }
+
+  it("restamps an ahead change with the corrected clock, and the next push lands it", () => {
+    const athena = central();
+    const device = phone();
+    writeCells(device.db, device.clock, "tasks", taskId, { title: "good edit" });
+    device.skew.ms = twoDays;
+    device.now.v = base + 1_000;
+    writeCells(device.db, device.clock, "tasks", otherId, { title: "edit two days ahead" });
+
+    expect(push(athena, device.db, device.clock, base + 1_000)).toBe(1);
+    const restamped = pendingChanges(device.db);
+    expect(restamped).toHaveLength(1);
+    expect(parseStamp(restamped[0]!.stamp).ms).toBeLessThanOrEqual(base + 1_000);
+    expect(device.db.get("SELECT stamp FROM clock WHERE row=? AND col='title'", otherId)).toEqual({
+      stamp: restamped[0]!.stamp,
+    });
+
+    expect(push(athena, device.db, device.clock, base + 1_000)).toBe(1);
+    expect(pendingChanges(device.db)).toEqual([]);
+    expect(cell(athena, otherId, "title")).toBe("edit two days ahead");
+    expect(parseStamp(device.clock.tick()).ms).toBeLessThanOrEqual(base + 1_000);
+  });
+
+  it("keeps a restamped edit after a remote stamp it has already seen", () => {
+    const athena = central();
+    const device = phone();
+    const remote = fromDesk(base + 60_000, otherId, "body", "from the desk");
+    applyPull(device.db, device.clock, { changes: [remote], seq: 1, now: base });
+    device.skew.ms = twoDays;
+    writeCells(device.db, device.clock, "tasks", otherId, { body: "edit two days ahead" });
+
+    push(athena, device.db, device.clock, base);
+    const [restamped] = pendingChanges(device.db);
+    expect(restamped!.stamp > remote.stamp).toBe(true);
+    expect(cell(device.db, otherId, "body")).toBe("edit two days ahead");
+  });
+
+  it("parks a change a cell rule refuses, and the user can retry or drop it", () => {
+    const athena = central();
+    recordPush(athena, [fromDesk(base - 5_000, taskId, "kind", "deeds")], { now: () => base });
+    const device = phone();
+    writeCells(device.db, device.clock, "tasks", taskId, { kind: "tasks", title: "mine" });
+
+    expect(push(athena, device.db, device.clock, base)).toBe(1);
+    expect(pendingChanges(device.db)).toEqual([]);
+    const [parked] = rejectedChanges(device.db);
+    expect(parked).toMatchObject({
+      source: "push",
+      reason: "rule",
+      message: "kind is fixed: row is deeds",
+      change: { column: "kind", value: "tasks" },
+    });
+
+    expect(retryRejected(device.db, device.clock, parked!.id)).toBe(true);
+    expect(pendingChanges(device.db).map((entry) => entry.column)).toEqual(["kind"]);
+    push(athena, device.db, device.clock, base);
+    const [again] = rejectedChanges(device.db);
+    dropRejected(device.db, again!.id);
+    expect(rejectedChanges(device.db)).toEqual([]);
+    expect(pendingChanges(device.db)).toEqual([]);
+  });
+
+  it("reads a push reply from an older server that names no rejected changes", () => {
+    expect(pushResponse.parse({ accepted: 1, seq: 4, now: base })).toEqual({
+      accepted: 1,
+      seq: 4,
+      now: base,
+      rejected: [],
+    });
+  });
+});
