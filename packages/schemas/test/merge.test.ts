@@ -107,7 +107,7 @@ function pull(
   );
   const since = cursor === undefined ? 0 : Number(cursor.v);
   const feed = centralChangesSince(world.central, since, client.clock.node);
-  const applied = applyPull(client.db, client.clock, {
+  const { applied } = applyPull(client.db, client.clock, {
     ...feed,
     now: world.real.v,
   });
@@ -378,13 +378,13 @@ describe("the seven merge scenarios", () => {
       ...feed,
       now: world.real.v,
     });
-    expect(first).toBeGreaterThan(0);
+    expect(first.applied).toBeGreaterThan(0);
     const readerAfter = fields(reader.db, id);
     const replay = applyPull(reader.db, reader.clock, {
       ...feed,
       now: world.real.v,
     });
-    expect(replay).toBe(0);
+    expect(replay).toEqual({ applied: 0, rejected: [] });
     expect(fields(reader.db, id)).toEqual(readerAfter);
     expect(pendingChanges(reader.db)).toEqual([]);
     reader.db.close();

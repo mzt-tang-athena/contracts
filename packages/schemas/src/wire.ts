@@ -1,12 +1,22 @@
 import { z } from "zod";
-import { change, nodeId } from "./rows.js";
+import { nodeId } from "./rows.js";
 
 const serverTime = z.number().int().nonnegative();
+
+export const rejectReasons = ["ahead", "rule", "schema"] as const;
+export type RejectReason = (typeof rejectReasons)[number];
+
+export const rejection = z.object({
+  change: z.unknown(),
+  reason: z.string(),
+  message: z.string(),
+});
+export type Rejection = z.infer<typeof rejection>;
 
 /** A client's unpushed batch, sent to POST /push. */
 export const pushRequest = z.strictObject({
   node: nodeId,
-  changes: z.array(change),
+  changes: z.array(z.unknown()),
 });
 export type PushRequest = z.infer<typeof pushRequest>;
 
@@ -15,8 +25,9 @@ export const pushResponse = z.strictObject({
   accepted: z.number().int().nonnegative(),
   seq: z.number().int().nonnegative(),
   now: serverTime,
+  rejected: z.array(rejection).default([]),
 });
-export type PushResponse = z.infer<typeof pushResponse>;
+export type PushResponse = z.input<typeof pushResponse>;
 
 /** The query for GET /pull. */
 export const pullRequest = z.strictObject({
@@ -27,7 +38,7 @@ export type PullRequest = z.infer<typeof pullRequest>;
 
 /** The pull reply, with the feed after `since` and the server's clock. */
 export const pullResponse = z.strictObject({
-  changes: z.array(change),
+  changes: z.array(z.unknown()),
   seq: z.number().int().nonnegative(),
   now: serverTime,
 });

@@ -157,7 +157,7 @@ describe("migrations", () => {
       VALUES('${taskId}','tasks','Old row','2026-12-01','[]','[]','[]','','{}');`);
     old.close();
     const db = openSqlite(file);
-    expect(db.get<{ v: string }>("SELECT v FROM meta WHERE k='schema_version'")?.v).toBe("2");
+    expect(db.get<{ v: string }>("SELECT v FROM meta WHERE k='schema_version'")?.v).toBe("3");
     expect(readTaskRow(db, taskId)).toMatchObject({ name: "Old row", makes: null });
     writeCells(db, new Clock(db, "phone", { now: () => base }), "tasks", otherId, {
       kind: "series",
@@ -168,7 +168,7 @@ describe("migrations", () => {
     expect(readTaskRow(db, otherId)).toMatchObject({ kind: "series", makes: "tasks" });
     db.close();
     const again = openSqlite(file);
-    expect(again.get<{ v: string }>("SELECT v FROM meta WHERE k='schema_version'")?.v).toBe("2");
+    expect(again.get<{ v: string }>("SELECT v FROM meta WHERE k='schema_version'")?.v).toBe("3");
     expect(readTaskRow(again, otherId)).toMatchObject({ kind: "series", makes: "tasks" });
     again.close();
   });
@@ -183,7 +183,7 @@ describe("migrations", () => {
       .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type='table'")
       .map((row) => row.name);
     expect(names).toEqual(
-      expect.arrayContaining(["tasks", "lists", "clock", "log", "meta", "changes"]),
+      expect.arrayContaining(["tasks", "lists", "clock", "log", "meta", "changes", "rejected"]),
     );
     db.close();
   });
@@ -232,7 +232,7 @@ describe("clock", () => {
     expect(() => clock.seen(exactly)).not.toThrow();
   });
 
-  it("refuses a push with a stamp more than a day ahead", () => {
+  it("rejects a pushed stamp more than a day ahead and keeps it out of the feed", () => {
     const db = openSqlite(":memory:");
     migrateCentral(db);
     const ahead: Change = {
@@ -243,9 +243,9 @@ describe("clock", () => {
       value: "tasks",
       node: "phone",
     };
-    expect(() => recordPush(db, [ahead], { now: () => base })).toThrow(
-      StampAheadError,
-    );
+    expect(recordPush(db, [ahead], { now: () => base }).rejected).toEqual([
+      { change: ahead, reason: "ahead", message: new StampAheadError(ahead.stamp, base).message },
+    ]);
     expect(db.all("SELECT * FROM changes")).toEqual([]);
     db.close();
   });
@@ -281,12 +281,12 @@ describe("clock", () => {
       value: "tasks",
       node: "athena",
     };
-    const applied = applyPull(db, clock, {
+    const result = applyPull(db, clock, {
       changes: [record],
       seq: 1,
       now: base,
     });
-    expect(applied).toBe(1);
+    expect(result).toEqual({ applied: 1, rejected: [] });
     expect(clock.offset).toBe(twoDays);
     expect(
       db.get<{ kind: string }>("SELECT kind FROM tasks WHERE id=?", taskId)
@@ -766,16 +766,18 @@ describe("wire batch", () => {
     node: "phone",
   };
 
-  it("parses a push request with a JSON value, not a JSON string", () => {
+  it("parses a push request with a JSON value, and the push refuses a JSON string", () => {
     expect(
       pushRequest.parse({ node: "phone", changes: [validChange] }),
     ).toEqual({ node: "phone", changes: [validChange] });
-    expect(
-      pushRequest.safeParse({
-        node: "phone",
-        changes: [{ ...validChange, value: "[object]" }],
-      }).success,
-    ).toBe(false);
+    const stringValue = { ...validChange, value: "[object]" };
+    const request = pushRequest.parse({ node: "phone", changes: [stringValue] });
+    const central = openSqlite(":memory:");
+    migrateCentral(central);
+    expect(recordPush(central, request.changes, { now: () => base }).rejected).toEqual([
+      { change: stringValue, reason: "schema", message: expect.stringContaining("value") },
+    ]);
+    central.close();
     expect(
       pushRequest.safeParse({ node: "phone", changes: [validChange], extra: 1 })
         .success,
@@ -785,7 +787,7 @@ describe("wire batch", () => {
   it("parses push and pull replies with the server clock", () => {
     expect(
       pushResponse.parse({ accepted: 1, seq: 4, now: base }),
-    ).toEqual({ accepted: 1, seq: 4, now: base });
+    ).toEqual({ accepted: 1, seq: 4, now: base, rejected: [] });
     expect(
       pullResponse.parse({ changes: [validChange], seq: 4, now: base }),
     ).toEqual({ changes: [validChange], seq: 4, now: base });
