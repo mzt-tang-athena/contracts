@@ -2,7 +2,7 @@
 title: Dropping a rejected change holds
 created: 2026-12-25
 priority: high
-assignee:
+assignee: work-laptop
 pr:
 depends: []
 ---
