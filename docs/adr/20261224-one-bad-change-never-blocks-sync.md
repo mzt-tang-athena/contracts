@@ -112,12 +112,19 @@ one too. `applyPull` refused it again and parked it again.
   park. A dropped change that a later pull can apply lands, as any
   other server change does. The user gave up waiting on it. The server
   holds it, so taking it brings the device back in line.
-- **The table lives in migration v3.** Schemas 0.13.0 was not
-  published, so v3 gains the table in place and no v4 exists.
+- **`migrate` makes the table on every run.** Schemas 0.13.0 was not
+  published, so no v4 exists. `migrate` runs `CREATE TABLE IF NOT
+  EXISTS dropped` outside the version gate. A dev db that ran an
+  earlier build of v3 gains the table on its next open.
 - **A push reply names each refused change.** Each entry in
   `rejected` carries the change it refused, with a string stamp,
-  table, row and column. A reply that breaks this fails to parse, so
-  the client never marks a refused change as pushed.
+  table, row and column. A reply that breaks this fails to parse.
+- **A push reply rejects only changes the client sent.** A rejection
+  that matches none of the sent batch makes `applyPushResponse` throw
+  `UnsentRejectionError` before it writes anything. The batch stays
+  pending. A server that keeps naming a stranger change holds back the
+  push, and the error says why. Marking the batch pushed would lose
+  the refused edit with nothing for the user to act on.
 
 Options we rejected:
 

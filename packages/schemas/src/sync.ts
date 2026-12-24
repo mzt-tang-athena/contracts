@@ -53,6 +53,16 @@ export class StampAheadError extends Error {
   }
 }
 
+export class UnsentRejectionError extends Error {
+  readonly change: unknown;
+
+  constructor(value: unknown) {
+    super(`push reply rejects a change the client did not send: ${JSON.stringify(value)}`);
+    this.name = "UnsentRejectionError";
+    this.change = value;
+  }
+}
+
 /** Refuse a stamp more than a day ahead of the wall clock. */
 export function checkStampAhead(value: Stamp, nowMs: number): void {
   const parts = parseStamp(value);
@@ -95,7 +105,6 @@ const migrations: { version: number; statements: string[] }[] = [
         id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL,
         change TEXT NOT NULL, reason TEXT NOT NULL, message TEXT NOT NULL,
         UNIQUE(source,change))`,
-      `CREATE TABLE IF NOT EXISTS dropped(change_key TEXT PRIMARY KEY) WITHOUT ROWID`,
     ],
   },
 ];
@@ -105,6 +114,7 @@ export function migrate(db: Db): void {
   db.run(
     "CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID",
   );
+  db.run("CREATE TABLE IF NOT EXISTS dropped(change_key TEXT PRIMARY KEY) WITHOUT ROWID");
   const row = db.get<{ v: string }>("SELECT v FROM meta WHERE k='schema_version'");
   const current = row === undefined ? 0 : Number(row.v);
   for (const migration of migrations) {
@@ -791,6 +801,9 @@ export function applyPushResponse(
 ): void {
   const parsed = pushResponse.parse(response);
   const refused = new Map(parsed.rejected.map((entry) => [changeKey(entry.change), entry]));
+  const sentKeys = new Set(sent.map((record) => changeKey(record)));
+  const unsent = parsed.rejected.find((entry) => !sentKeys.has(changeKey(entry.change)));
+  if (unsent !== undefined) throw new UnsentRejectionError(unsent.change);
   db.transaction(() => {
     clock.observeServerTime(parsed.now);
     for (const record of sent) {
