@@ -52,6 +52,12 @@ checks, then `npm ci`, `npm test`, `npm run typecheck`, `npm run build`
 and `npm run check:package`. It ends with the Vale rules test and
 `make lint-docs`.
 
+No test skips on the host. Every check on a real vault has a twin on a
+fixture vault, and CI runs the twin. To run the checks on the real vault,
+run `npm run test:live`. It reads `$HOME/vault/main`, or the folder in
+`LIVE_VAULT`, and fails with a message when that folder is missing.
+`npm run bench` times `vault-check` on a generated vault of 2000 notes.
+
 This repo lints its docs with the `vale-rules` pack in the checkout.
 Vale, the package token and the template sync are in
 [the toolchain guide](docs/guides/toolchain.md). A release is a tag, as
