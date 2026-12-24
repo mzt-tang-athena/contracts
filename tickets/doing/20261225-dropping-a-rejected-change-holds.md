@@ -23,9 +23,12 @@ close them before the operator tags `v0.13.0`.
   clears the cursor, and the full pull that follows delivers the same
   bad change again. `applyPull` parks it again, and the user sees a
   change they already dropped.
-- **A push reply may leave out a rejection's change.** In `rejection`,
-  `change` is `z.unknown()`, so a reply with no `change` key parses.
-  The client cannot match that rejection to a change it sent.
+- **A push reply may not name a rejection's change.** In `rejection`,
+  `change` is `z.unknown()`. A reply with no `change` key fails only
+  through zod's own "expected nonoptional" check. A `change` of `null`,
+  or an object with no stamp, table, row or column, parses. The client
+  cannot match that rejection to a change it sent, so it marks the
+  refused change pushed and the edit never reaches the server.
 
 Keep the drop's meaning for the cell: a push-source drop still gives
 the cell back the server's value. If the local schema changes, extend
@@ -36,7 +39,7 @@ migration v3 in place, since v3 is not published either.
 - [ ] A test fails when `dropRejected` keeps the cursor after a push-source drop.
 - [ ] A pull change the user dropped is not parked again after a full pull.
 - [ ] A push-source drop still gives the cell the server's value.
-- [ ] A push reply with a rejection that has no `change` fails to parse at the wire boundary, with an error that names the field.
+- [ ] A push reply whose rejection names no change fails to parse at the wire boundary, with an error that names the field.
 - [ ] Each fix has a test that fails without it.
 
 ## Outcome
