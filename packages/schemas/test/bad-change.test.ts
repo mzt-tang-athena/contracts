@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyPull,
   applyPushResponse,
+  centralChangesSince,
   Clock,
   dropRejected,
   formatStamp,
@@ -143,6 +144,17 @@ describe("a pull with one bad change", () => {
     expect(rejectedChanges(db)).toEqual([]);
   });
 
+  it("lands a change whose rule a later change in the same batch satisfies", () => {
+    const { db, clock } = phone();
+    const status = fromDesk(base - 2_000, taskId, "status", "active");
+    const kind = fromDesk(base - 1_000, taskId, "kind", "deeds");
+    const result = applyPull(db, clock, { changes: [status, kind], seq: 2, now: base });
+
+    expect(result).toEqual({ applied: 2, rejected: [] });
+    expect(cell(db, taskId, "status")).toBe("active");
+    expect(rejectedChanges(db)).toEqual([]);
+  });
+
   it("orders a later local edit after a kept change", () => {
     const { db, clock } = phone();
     const status = fromDesk(base + 60_000, taskId, "status", "active");
@@ -189,6 +201,16 @@ describe("a push with one bad change", () => {
     expect(result.rejected).toEqual([
       { change: colour, reason: "schema", message: expect.stringContaining("tasks has no column colour") },
     ]);
+  });
+
+  it("lands a pushed change whose rule a later change in the same push satisfies", () => {
+    const athena = central();
+    const status = fromDesk(base - 2_000, taskId, "status", "active");
+    const kind = fromDesk(base - 1_000, taskId, "kind", "deeds");
+    const result = recordPush(athena, [status, kind], { now: () => base });
+
+    expect(result).toEqual({ accepted: 2, seq: 2 });
+    expect(cell(athena, taskId, "status")).toBe("active");
   });
 
   it("answers a clean push in the shape an older client reads", () => {
@@ -265,6 +287,35 @@ describe("a client whose push had a bad change", () => {
     dropRejected(device.db, again!.id);
     expect(rejectedChanges(device.db)).toEqual([]);
     expect(pendingChanges(device.db)).toEqual([]);
+
+    const since = Number(cursor(device.db) ?? 0);
+    const feed = centralChangesSince(athena, since, device.clock.node);
+    applyPull(device.db, device.clock, { ...feed, now: base });
+    expect(cell(device.db, taskId, "kind")).toBe("deeds");
+    expect(cell(device.db, taskId, "title")).toBe("mine");
+  });
+
+  it("restamps an ahead change on a pull alone, as an older server never names it", () => {
+    const device = phone();
+    device.skew.ms = twoDays;
+    writeCells(device.db, device.clock, "tasks", otherId, { title: "edit two days ahead" });
+
+    applyPull(device.db, device.clock, { changes: [], seq: 0, now: base });
+    const [restamped] = pendingChanges(device.db);
+    expect(parseStamp(restamped!.stamp).ms).toBeLessThanOrEqual(base);
+  });
+
+  it("keeps the order of several ahead edits to one cell", () => {
+    const athena = central();
+    const device = phone();
+    device.skew.ms = twoDays;
+    writeCells(device.db, device.clock, "tasks", otherId, { title: "first" });
+    writeCells(device.db, device.clock, "tasks", otherId, { title: "second" });
+
+    push(athena, device.db, device.clock, base);
+    push(athena, device.db, device.clock, base);
+    expect(cell(athena, otherId, "title")).toBe("second");
+    expect(cell(device.db, otherId, "title")).toBe("second");
   });
 
   it("reads a push reply from an older server that names no rejected changes", () => {
