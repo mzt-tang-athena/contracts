@@ -130,6 +130,20 @@ describe("a pull with one bad change", () => {
     expect(rejectedChanges(db)).toHaveLength(1);
   });
 
+  it("leaves a dropped change out of a later pull, and lands it once its row allows it", () => {
+    const { db, clock } = phone();
+    const status = fromDesk(base - 2_000, taskId, "status", "active");
+    applyPull(db, clock, { changes: [status], seq: 1, now: base });
+    dropRejected(db, rejectedChanges(db)[0]!.id);
+
+    expect(applyPull(db, clock, { changes: [status], seq: 1, now: base }).rejected).toEqual([]);
+    expect(rejectedChanges(db)).toEqual([]);
+
+    const kind = fromDesk(base - 3_000, taskId, "kind", "deeds");
+    applyPull(db, clock, { changes: [kind, status], seq: 2, now: base });
+    expect(cell(db, taskId, "status")).toBe("active");
+  });
+
   it("applies a kept change on retry once the row allows it", () => {
     const { db, clock } = phone();
     const status = fromDesk(base - 2_000, taskId, "status", "active");

@@ -100,18 +100,18 @@ to a rejected list with a reason, and the rest land.
 
 ## Amendment, 2026-12-25: a dropped change stays dropped
 
-A dropped pull change came back. A push-source drop clears the cursor,
-and the full pull that follows delivers every change again, the
-dropped one too. `applyPull` refused it again and parked it again.
+A dropped pull change came back. A push-source drop clears the cursor.
+The full pull that follows delivers every change again, the dropped
+one too. `applyPull` refused it again and parked it again.
 
 - **Tombstone.** Dropping a pull change keeps its identity in a local
-  `dropped` table: its stamp, table, row and column. A change with no
-  such identity is kept by its JSON text. `applyPull` never parks a
+  `dropped` table: its stamp, table, row and column. For a change with
+  no such identity, the table keeps its JSON text. `applyPull` never parks a
   change it finds there, and leaves it out of `rejected` in its result.
 - **The cell still follows the server.** The tombstone stops only the
   park. A dropped change that a later pull can apply lands, as any
-  other server change does. The user gave up waiting on it, and the
-  server holds it, so taking it brings the device back in line.
+  other server change does. The user gave up waiting on it. The server
+  holds it, so taking it brings the device back in line.
 - **The table lives in migration v3.** Schemas 0.13.0 was not
   published, so v3 gains the table in place and no v4 exists.
 - **A push reply names each refused change.** Each entry in
