@@ -21,7 +21,7 @@ shows how to store the token safely.
 Then install the package:
 
 ```sh
-npm install @mzt-tang-athena/schemas@^0.12.0
+npm install @mzt-tang-athena/schemas@^0.13.0
 ```
 
 A consumer that falls behind shows up in `npm outdated`.
@@ -44,6 +44,7 @@ A consumer that falls behind shows up in `npm outdated`.
 | `v0.10.0` | Adds the import of notes into rows, and the export of rows to read-only notes. Their Node side lives at `@mzt-tang-athena/schemas/vault`. |
 | `v0.11.0` | Gives quests and series rows, with a `makes` column. `ImportPlan` drops `skipped`, because every work kind now imports. |
 | `v0.12.0` | Needs Node 26, and rejects a date that is not on the calendar, such as `2026-02-30`, in every date field |
+| `v0.13.0` | One bad change no longer blocks a sync. `recordPush` and `applyPull` judge each change, and keep the ones they refuse with a reason. `applyPull` returns `{ applied, rejected }`. The push reply gains `rejected`. |
 
 A row stored before `v0.12.0` with such a date now fails to read. Check
 stored dates before a consumer upgrades.

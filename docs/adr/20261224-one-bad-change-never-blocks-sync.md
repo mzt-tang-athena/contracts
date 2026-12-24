@@ -1,0 +1,87 @@
+# One bad change never blocks sync
+
+- **Status:** accepted
+- **Date:** 2026-12-24
+- **Amends:** 20261214-task-sync-core
+
+## Context
+
+The sync core applied a whole push or pull batch in one transaction.
+One change it could not take threw, and the batch rolled back. The
+cursor stayed where it was. The client then sent or fetched the same
+batch again, and failed the same way.
+
+Three things threw:
+
+- `applyCell` refused a change that broke a cell rule.
+- The change schema refused an unknown column or a bad value.
+- The guard refused a stamp more than a day ahead.
+
+A clock that ran ahead also never healed. Each unpushed change kept
+its first stamp, and `Clock.tick` kept the largest time it had issued.
+Fixing the phone clock did not help.
+
+## Decision
+
+The core judges each change on its own. A change it cannot take goes
+to a rejected list with a reason, and the rest land.
+
+- **Reasons.** `ahead` is a stamp past the guard. `rule` is a broken
+  cell rule. `schema` is a change the change schema refuses.
+- **Push.** `recordPush` stores and applies each good change. It names
+  the rest in `rejected`, with the change, the reason and a message.
+  A rejected change never enters the feed.
+- **Pull.** `applyPull` applies each good change and keeps the rest in
+  the local `rejected` table. The cursor moves to the batch's `seq`.
+  The clock still moves past a kept change's stamp, so a later local
+  edit orders after it.
+- **Restamp an `ahead` change.** The edit is right and only its stamp
+  is wrong. Each push and pull reply teaches the client the offset.
+  When the clock's last stamp is past the guard, the core rewinds it.
+  It goes back to the later of the corrected wall clock and the newest
+  stamp it knows within the guard. Each unpushed change past the guard
+  then gets a fresh stamp, in its old order. Its cell takes the new
+  stamp.
+- **Park any other change.** A `rule` or `schema` refusal comes from
+  the data, so a new stamp fails the same way. The core moves the
+  change from the log to the `rejected` table. The user can retry it
+  with `retryRejected` or forget it with `dropRejected`.
+- **Wire.** `pushRequest` and `pullResponse` carry each change as a
+  plain value, and the core parses each one. `pushResponse` gains
+  `rejected`, empty by default. `recordPush` leaves `rejected` out when
+  it is empty.
+
+### Options we rejected
+
+- **Restamp every rejected change.** A refused rule or column fails
+  again with any stamp, and the client would send it forever.
+- **Park an `ahead` change for the user.** The core can fix the stamp
+  itself, and the user has nothing to decide.
+- **Keep a refused change in the log.** A push sends the oldest 500
+  changes first. 500 refused changes would hold back every newer one.
+- **A new wire version.** Today's apps parse a push reply strictly, so
+  any new field breaks them. Leaving out an empty `rejected` keeps a
+  clean reply in the old shape. A version field would be a new field
+  too.
+- **Drop a refused change.** The user would lose an edit and never
+  know.
+
+## Consequences
+
+- One bad change costs only itself. The rest of its batch lands, and
+  the cursor moves on.
+- A phone whose clock ran ahead heals at its next sync, even before
+  the user fixes the clock.
+- The wire stays compatible. An app on 0.12.0 or older reads a clean
+  push reply as before. Its push with a bad change still fails, as it
+  did before, but the server keeps that push's good changes.
+- A parked change stays in its local cell until a later edit replaces
+  it. The server never took it, so the devices differ on that cell
+  until then.
+- A kept pull waits for a retry. An app that learns a new column can
+  retry its kept pulls.
+- `applyPull` returns `{ applied, rejected }` instead of a count, and
+  `recordPush` takes changes it has not parsed. Callers move with
+  schemas 0.13.0.
+- A stamp less than a day ahead still passes the guard. It wins over
+  later edits until real time catches up, as before.
