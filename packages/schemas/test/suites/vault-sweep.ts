@@ -3,8 +3,6 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { journalFileName, validateNote, workFrontmatter } from "../../src/index.js";
 
-// The move to Dock/ is pending, so the sweep reads both the old folders
-// and the new one.
 const workFolders = ["Dock", "Tasks", "Deeds"];
 
 export function vaultSweepSuite(title: string, vault: string): void {

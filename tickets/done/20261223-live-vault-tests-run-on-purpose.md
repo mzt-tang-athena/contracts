@@ -3,7 +3,7 @@ title: The live vault tests run on purpose, never by accident
 created: 2026-12-23
 priority: normal
 assignee: work-laptop
-pr:
+pr: 45
 depends: []
 ---
 
@@ -41,15 +41,38 @@ and record its times.
 
 ## Acceptance
 
-- [ ] Before the change, the broken-note run fails. The loaded runs
+- [x] Before the change, the broken-note run fails. The loaded runs
       miss the 200 ms bound at a recorded rate.
-- [ ] No test in `packages/schemas/test` skips on a vault path or
+- [x] No test in `packages/schemas/test` skips on a vault path or
       the host. The root-user skip at `vault-check.test.ts:533` stays:
       root can read a folder with no read bit.
-- [ ] Each live check has a fixture twin that CI runs.
-- [ ] The live command fails, with a clear message, when the vault is
+- [x] Each live check has a fixture twin that CI runs.
+- [x] The live command fails, with a clear message, when the vault is
       missing.
 
 ## Outcome
 
-(filled in before moving to done/)
+Contracts PR 45.
+
+- Before: with a vault at `$HOME/vault/main` holding one note with no
+  `created`, the old `live-import` and `row-mapping` blocks failed 5
+  tests on unchanged code. With no vault they skipped 11 tests in
+  silence.
+- Before, loaded: `vault-check` on a generated 6000-note vault, 20
+  runs each. With 0 and 8 busy loops, 0 of 20 missed 200 ms, with a
+  worst run of 150 ms at 8 loops. With 24 loops the worst was 142 ms. With 48
+  loops 1 of 20 missed, at 223 ms. The bound depends on the host, and
+  the real vault on athena is still to measure.
+- The four live blocks are now four suites in `test/suites`, each
+  taking a vault root. `fixture-vault.test.ts` runs them on a
+  generated vault in CI, and `npm run test:live` runs them on
+  `$HOME/vault/main` or `LIVE_VAULT`.
+- `test:live` fails in global setup with a message when the folder is
+  missing. A missing `Journal/Daily` folder now fails the journal test.
+- The 200 ms assert is gone. `npm run bench` times `vault-check` on a
+  2000-note vault: about 2.3 ms for one note and 376 ms for a sweep.
+- `no-silent-skips.test.ts` fails on any skip, `runIf`, `todo` or
+  `only` call in `test/`, apart from the root-user skip. It found all 5
+  old skip sites on the old tests.
+- Run `npm run test:live` on athena once, with its vault, before the
+  next release.

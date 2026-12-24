@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const skipCall = /\b(?:skipIf|runIf|skip|todo)\s*\(|\.skip\b|\bctx\.skip\b|\bcontext\.skip\b/;
+const skipCall = /\b(?:skipIf|runIf|skip|todo|xit|xdescribe|xtest)\s*\(|\.only\b|\.skip\b|\bctx\.skip\b|\bcontext\.skip\b/;
 const allowed = ["process.getuid?.() === 0"];
 
 it("no test skips on a vault path or the host", () => {
