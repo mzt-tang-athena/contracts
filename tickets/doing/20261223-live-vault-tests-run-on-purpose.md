@@ -2,7 +2,7 @@
 title: The live vault tests run on purpose, never by accident
 created: 2026-12-23
 priority: normal
-assignee:
+assignee: work-laptop
 pr:
 depends: []
 ---
