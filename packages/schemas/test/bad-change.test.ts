@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ZodError } from "zod";
 import {
   applyPull,
   applyPushResponse,
@@ -19,6 +20,7 @@ import {
   writeCells,
   type Change,
   type Db,
+  type PushResponse,
 } from "../src/index.js";
 import { openSqlite } from "../src/sqlite.js";
 
@@ -226,6 +228,83 @@ describe("a client whose push had a bad change", () => {
     const result = recordPush(athena, sent, { now: () => now });
     applyPushResponse(db, clock, { ...result, now }, sent);
     return result.accepted;
+  }
+
+  function pull(athena: Db, db: Db, clock: Clock, now: number): void {
+    const since = Number(cursor(db) ?? 0);
+    applyPull(db, clock, { ...centralChangesSince(athena, since, clock.node), now });
+  }
+
+  function parkedCells(db: Db): [string, unknown, unknown][] {
+    return rejectedChanges(db).map((entry) => {
+      const { row, column } = entry.change as Change;
+      return [entry.source, row, column];
+    });
+  }
+
+  it("gives a dropped change's cell the server's value on a device that has pulled before", () => {
+    const athena = central();
+    recordPush(athena, [fromDesk(base - 5_000, taskId, "kind", "deeds")], { now: () => base });
+    const device = phone();
+    writeCells(device.db, device.clock, "tasks", taskId, { kind: "tasks" });
+    pull(athena, device.db, device.clock, base);
+    push(athena, device.db, device.clock, base);
+    const [parked] = rejectedChanges(device.db);
+
+    dropRejected(device.db, parked!.id);
+    pull(athena, device.db, device.clock, base);
+
+    expect(cell(device.db, taskId, "kind")).toBe("deeds");
+  });
+
+  it("never parks a pull change again once the user drops it", () => {
+    const athena = central();
+    recordPush(
+      athena,
+      [
+        fromDesk(base - 5_000, taskId, "kind", "deeds"),
+        fromDesk(base - 5_000, otherId, "kind", "deeds"),
+        fromDesk(base - 4_000, otherId, "status", "active"),
+      ],
+      { now: () => base },
+    );
+    const device = phone();
+    writeCells(device.db, device.clock, "tasks", taskId, { kind: "tasks" });
+    writeCells(device.db, device.clock, "tasks", otherId, { kind: "tasks" });
+    pull(athena, device.db, device.clock, base);
+    push(athena, device.db, device.clock, base);
+    expect(parkedCells(device.db)).toEqual([
+      ["pull", otherId, "status"],
+      ["push", taskId, "kind"],
+      ["push", otherId, "kind"],
+    ]);
+    const [fromPull, mine] = rejectedChanges(device.db);
+
+    dropRejected(device.db, fromPull!.id);
+    dropRejected(device.db, mine!.id);
+    pull(athena, device.db, device.clock, base);
+
+    expect(parkedCells(device.db)).toEqual([["push", otherId, "kind"]]);
+    expect(cell(device.db, taskId, "kind")).toBe("deeds");
+  });
+
+  for (const [label, rejection] of [
+    ["no change", { reason: "rule", message: "refused" }],
+    ["a change that names no cell", { change: null, reason: "rule", message: "refused" }],
+  ] as const) {
+    it(`refuses a push reply whose rejection has ${label}, and keeps the batch to send again`, () => {
+      const device = phone();
+      writeCells(device.db, device.clock, "tasks", taskId, { title: "mine" });
+      const sent = pendingChanges(device.db);
+      const reply = { accepted: 0, seq: 0, now: base, rejected: [rejection] } as PushResponse;
+
+      expect(pushResponse.safeParse(reply).error?.issues.map((issue) => issue.path)).toEqual([
+        ["rejected", 0, "change"],
+      ]);
+      expect(() => applyPushResponse(device.db, device.clock, reply, sent)).toThrow(ZodError);
+      expect(pendingChanges(device.db)).toEqual(sent);
+      expect(rejectedChanges(device.db)).toEqual([]);
+    });
   }
 
   it("restamps an ahead change with the corrected clock, and the next push lands it", () => {
