@@ -713,14 +713,10 @@ export function recordPush(
 ): PushResult {
   const now = options.now ?? Date.now;
   let accepted = 0;
-  const rejected: Rejection[] = [];
-  db.transaction(() => {
-    for (const raw of changes) {
+  const rejected = db.transaction(() =>
+    takeEach(changes, (raw) => {
       const judged = judge(db, raw, now());
-      if (judged.verdict === "reject") {
-        rejected.push({ change: raw, reason: judged.reason, message: judged.message });
-        continue;
-      }
+      if (judged.verdict === "reject") return judged;
       const record = judged.change;
       const stored = db.get<{ seq: number }>(
         "SELECT seq FROM changes WHERE stamp=? AND tbl=? AND row=? AND col=?",
@@ -742,8 +738,9 @@ export function recordPush(
         accepted++;
       }
       if (judged.verdict === "apply") writeCell(db, record);
-    }
-  });
+      return judged;
+    }).rejected,
+  );
   const seq = maxSeq(db);
   return rejected.length === 0 ? { accepted, seq } : { accepted, seq, rejected };
 }
@@ -819,23 +816,41 @@ export function applyPull(
   return db.transaction(() => {
     clock.observeServerTime(parsed.now);
     restampPastGuard(db, clock);
-    let applied = 0;
-    const rejected: Rejection[] = [];
-    for (const raw of parsed.changes) {
-      const judged = takeRemote(db, clock, raw);
-      if (judged.verdict === "apply") applied++;
-      if (judged.verdict === "reject") {
-        const rejection = { change: raw, reason: judged.reason, message: judged.message };
-        rejected.push(rejection);
-        keepRejected(db, "pull", rejection);
-      }
-    }
+    const { applied, rejected } = takeEach(parsed.changes, (raw) => takeRemote(db, clock, raw));
+    for (const rejection of rejected) keepRejected(db, "pull", rejection);
     db.run(
       "INSERT INTO meta(k,v) VALUES('cursor',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
       String(parsed.seq),
     );
     return { applied, rejected };
   });
+}
+
+type Refused = { at: number; raw: unknown; judged: Extract<Judgement, { verdict: "reject" }> };
+
+function takeEach(
+  raws: readonly unknown[],
+  take: (raw: unknown) => Judgement,
+): { applied: number; rejected: Rejection[] } {
+  let applied = 0;
+  const run = (at: number, raw: unknown): Refused[] => {
+    const judged = take(raw);
+    if (judged.verdict === "apply") applied++;
+    return judged.verdict === "reject" ? [{ at, raw, judged }] : [];
+  };
+  const first = raws.flatMap((raw, at) => run(at, raw));
+  const settled = first.filter((entry) => entry.judged.reason !== "rule");
+  let waiting = first.filter((entry) => entry.judged.reason === "rule");
+  while (waiting.length > 0) {
+    const still = waiting.flatMap((entry) => run(entry.at, entry.raw));
+    const stuck = still.length === waiting.length;
+    waiting = still;
+    if (stuck) break;
+  }
+  const rejected = [...settled, ...waiting]
+    .sort((left, right) => left.at - right.at)
+    .map(({ raw, judged }) => ({ change: raw, reason: judged.reason, message: judged.message }));
+  return { applied, rejected };
 }
 
 function takeRemote(db: Db, clock: Clock, raw: unknown): Judgement {
@@ -972,5 +987,31 @@ export function retryRejected(db: Db, clock: Clock, id: number): boolean {
 }
 
 export function dropRejected(db: Db, id: number): void {
-  db.run("DELETE FROM rejected WHERE id=?", id);
+  db.transaction(() => {
+    const entry = db.get<{ source: RejectedSource; change: string }>(
+      "SELECT source, change FROM rejected WHERE id=?",
+      id,
+    );
+    if (entry === undefined) return;
+    const record = change.safeParse(JSON.parse(entry.change));
+    if (entry.source === "push" && record.success) {
+      const { table, row, column, stamp: dropped } = record.data;
+      const held = db.get<{ stamp: string }>(
+        "SELECT stamp FROM clock WHERE tbl=? AND row=? AND col=?",
+        table,
+        row,
+        column,
+      );
+      if (held?.stamp === dropped) {
+        db.run("DELETE FROM clock WHERE tbl=? AND row=? AND col=?", table, row, column);
+        db.run(
+          `UPDATE ${table} SET ${column}=? WHERE id=?`,
+          column === "deleted" ? 0 : null,
+          row,
+        );
+      }
+      db.run("DELETE FROM meta WHERE k='cursor'");
+    }
+    db.run("DELETE FROM rejected WHERE id=?", id);
+  });
 }

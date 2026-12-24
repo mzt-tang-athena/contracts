@@ -8,7 +8,7 @@
 
 The sync core applied a whole push or pull batch in one transaction.
 One change it could not take threw, and the batch rolled back. The
-cursor stayed where it was. The client then sent or fetched the same
+cursor did not move. The client then sent or fetched the same
 batch again, and failed the same way.
 
 Three things threw:
@@ -28,6 +28,10 @@ to a rejected list with a reason, and the rest land.
 
 - **Reasons.** `ahead` is a stamp past the guard. `rule` is a broken
   cell rule. `schema` is a change the change schema refuses.
+- **Batch order.** A change that breaks a rule may pass once a later
+  change in its batch lands. A compacted feed can send a deed's
+  `status` before its `kind`. The core tries each `rule` refusal again
+  until a pass lands nothing new.
 - **Push.** `recordPush` stores and applies each good change. It names
   the rest in `rejected`, with the change, the reason and a message.
   A rejected change never enters the feed.
@@ -45,11 +49,14 @@ to a rejected list with a reason, and the rest land.
 - **Park any other change.** A `rule` or `schema` refusal comes from
   the data, so a new stamp fails the same way. The core moves the
   change from the log to the `rejected` table. The user can retry it
-  with `retryRejected` or forget it with `dropRejected`.
+  with `retryRejected`, which sends it again with its first stamp. Or
+  the user can give it up with `dropRejected`. That clears the local
+  cell and its stamp when the cell still holds the change. It also
+  clears the cursor, so the next pull takes the server's value.
 - **Wire.** `pushRequest` and `pullResponse` carry each change as a
   plain value, and the core parses each one. `pushResponse` gains
-  `rejected`, empty by default. `recordPush` leaves `rejected` out when
-  it is empty.
+  `rejected`, empty by default. `recordPush` leaves out an empty
+  `rejected`.
 
 ### Options we rejected
 
@@ -75,9 +82,14 @@ to a rejected list with a reason, and the rest land.
 - The wire stays compatible. An app on 0.12.0 or older reads a clean
   push reply as before. Its push with a bad change still fails, as it
   did before, but the server keeps that push's good changes.
-- A parked change stays in its local cell until a later edit replaces
-  it. The server never took it, so the devices differ on that cell
-  until then.
+- A parked change stays in its local cell until the user settles it.
+  The server never took it, so the devices differ on that cell until
+  then. A dropped change costs one full pull.
+- athena moves to 0.13.0 before the app does. An app on 0.13.0 that
+  talks to an older server still loses a push with a `rule` or
+  `schema` change. Its pull still restamps an `ahead` change.
+- A retried change keeps its first stamp, so a newer edit on the
+  server still wins over it.
 - A kept pull waits for a retry. An app that learns a new column can
   retry its kept pulls.
 - `applyPull` returns `{ applied, rejected }` instead of a count, and
