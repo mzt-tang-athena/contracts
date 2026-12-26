@@ -424,6 +424,17 @@ function judge(db: Db, raw: unknown, nowMs: number): Judgement {
   return judged.verdict === "reject" ? refuse(judged.reason, judged.message) : judged;
 }
 
+function judgeStored(db: Db, raw: unknown): Judgement {
+  const parsed = change.safeParse(raw);
+  if (parsed.success) return judgeCell(db, parsed.data);
+  return {
+    verdict: "reject",
+    reason: "schema",
+    message: describeIssues(parsed.error),
+    stamp: null,
+  };
+}
+
 function judgeCell(db: Db, record: Change): Judgement {
   if (isStale(db, record)) return { verdict: "stale", change: record };
   const refused = ruleRefusal(db, record);
@@ -695,15 +706,19 @@ type LogRow = {
   node: NodeId;
 };
 
-function fromLogRow(entry: LogRow): Change {
-  return change.parse({
+function storedChange(entry: LogRow): Change {
+  return {
     stamp: entry.stamp,
     table: entry.tbl,
     row: entry.row,
     column: entry.col,
     value: JSON.parse(entry.val),
     node: entry.node,
-  });
+  } as Change;
+}
+
+function fromLogRow(entry: LogRow): Change {
+  return change.parse(storedChange(entry));
 }
 
 /** The local changes a client has not pushed yet, in stamp order. */
@@ -1022,33 +1037,36 @@ export function retryRejected(db: Db, clock: Clock, id: number): boolean {
     );
     if (entry === undefined) return false;
     const raw: unknown = JSON.parse(entry.change);
-    if (entry.source === "push") {
-      const record = change.safeParse(raw);
-      if (!record.success) return false;
+    const judged = entry.source === "push" ? queueAgain(db, raw) : takeRemote(db, clock, raw);
+    if (judged.verdict === "reject") {
       db.run(
-        "INSERT OR IGNORE INTO log(stamp,tbl,row,col,val,node,pushed) VALUES(?,?,?,?,?,?,0)",
-        record.data.stamp,
-        record.data.table,
-        record.data.row,
-        record.data.column,
-        JSON.stringify(record.data.value),
-        record.data.node,
+        "UPDATE rejected SET reason=?, message=? WHERE id=?",
+        judged.reason,
+        judged.message,
+        id,
       );
-    } else {
-      const judged = takeRemote(db, clock, raw);
-      if (judged.verdict === "reject") {
-        db.run(
-          "UPDATE rejected SET reason=?, message=? WHERE id=?",
-          judged.reason,
-          judged.message,
-          id,
-        );
-        return false;
-      }
+      return false;
     }
     db.run("DELETE FROM rejected WHERE id=?", id);
     return true;
   });
+}
+
+function queueAgain(db: Db, raw: unknown): Judgement {
+  const judged = judgeStored(db, raw);
+  if (judged.verdict === "reject") return judged;
+  const record = judged.change;
+  if (judged.verdict === "apply") writeCell(db, record);
+  db.run(
+    "INSERT OR IGNORE INTO log(stamp,tbl,row,col,val,node,pushed) VALUES(?,?,?,?,?,?,0)",
+    record.stamp,
+    record.table,
+    record.row,
+    record.column,
+    JSON.stringify(record.value),
+    record.node,
+  );
+  return judged;
 }
 
 export function dropRejected(db: Db, id: number): void {
@@ -1071,7 +1089,7 @@ export function dropRejected(db: Db, id: number): void {
         column,
       );
       if (held?.stamp === dropped) {
-        restoreAcked(db, table, row, column);
+        restoreCell(db, table, row, column);
         landKeptPulls(db, row);
       }
     }
@@ -1079,22 +1097,28 @@ export function dropRejected(db: Db, id: number): void {
   });
 }
 
-function restoreAcked(db: Db, table: ChangeTable, row: RowId, column: string): void {
-  const acked = db.get<LogRow>(
-    "SELECT stamp,tbl,row,col,val,node FROM acked WHERE tbl=? AND row=? AND col=?",
+function restoreCell(db: Db, table: ChangeTable, row: RowId, column: string): void {
+  const newest = db.get<LogRow>(
+    `SELECT stamp,tbl,row,col,val,node FROM acked WHERE tbl=? AND row=? AND col=?
+      UNION ALL
+      SELECT stamp,tbl,row,col,val,node FROM log WHERE pushed=0 AND tbl=? AND row=? AND col=?
+      ORDER BY stamp DESC LIMIT 1`,
+    table,
+    row,
+    column,
     table,
     row,
     column,
   );
-  if (acked !== undefined) {
-    writeCell(db, fromLogRow(acked));
+  if (newest !== undefined) {
+    writeCell(db, storedChange(newest));
     return;
   }
   db.run("DELETE FROM clock WHERE tbl=? AND row=? AND col=?", table, row, column);
   db.run(`UPDATE ${table} SET ${column}=? WHERE id=?`, column === "deleted" ? 0 : null, row);
 }
 
-type KeptPull = { record: Change; settle: () => void };
+type KeptPull = { raw: { row?: unknown }; settle: () => void };
 
 function landKeptPulls(db: Db, row: RowId): void {
   const parked = db
@@ -1102,7 +1126,7 @@ function landKeptPulls(db: Db, row: RowId): void {
       "SELECT id, change FROM rejected WHERE source='pull' AND reason='rule'",
     )
     .map((entry) => ({
-      record: change.parse(JSON.parse(entry.change)),
+      raw: JSON.parse(entry.change),
       settle: () => db.run("DELETE FROM rejected WHERE id=?", entry.id),
     }));
   const dropped = db
@@ -1110,20 +1134,20 @@ function landKeptPulls(db: Db, row: RowId): void {
       "SELECT change_key, change FROM dropped WHERE reason='rule'",
     )
     .map((entry) => ({
-      record: change.parse(JSON.parse(entry.change)),
+      raw: JSON.parse(entry.change),
       settle: () => db.run("DELETE FROM dropped WHERE change_key=?", entry.change_key),
     }));
-  const kept: KeptPull[] = [...parked, ...dropped].filter((entry) => entry.record.row === row);
+  const kept: KeptPull[] = [...parked, ...dropped].filter((entry) => entry.raw.row === row);
   const still = new Set(
     takeEach(
-      kept.map((entry) => entry.record),
+      kept.map((entry) => entry.raw),
       (raw) => {
-        const judged = judgeCell(db, raw as Change);
+        const judged = judgeStored(db, raw);
         if (judged.verdict === "apply") writeCell(db, judged.change);
         if (judged.verdict !== "reject") keepAcked(db, judged.change);
         return judged;
       },
     ).rejected.map((rejection) => rejection.change),
   );
-  for (const entry of kept) if (!still.has(entry.record)) entry.settle();
+  for (const entry of kept) if (!still.has(entry.raw)) entry.settle();
 }
