@@ -251,6 +251,25 @@ describe("a client whose push had a bad change", () => {
     applyPull(db, clock, { ...centralChangesSince(athena, since, clock.node), now });
   }
 
+  function syncRefusing(
+    athena: Db,
+    device: ReturnType<typeof phone>,
+    refuse: (change: Change) => boolean = () => false,
+  ): void {
+    const sent = pendingChanges(device.db);
+    const result = recordPush(athena, sent.filter((record) => !refuse(record)), { now: () => base });
+    const rejected = sent
+      .filter(refuse)
+      .map((record) => ({ change: record, reason: "rule" as const, message: "refused" }));
+    applyPushResponse(
+      device.db,
+      device.clock,
+      { accepted: result.accepted, seq: result.seq, now: base, rejected },
+      sent,
+    );
+    pull(athena, device.db, device.clock, base);
+  }
+
   function parkedCells(db: Db): [string, unknown, unknown][] {
     return rejectedChanges(db).map((entry) => {
       const { row, column } = entry.change as Change;
@@ -271,6 +290,27 @@ describe("a client whose push had a bad change", () => {
     pull(athena, device.db, device.clock, base);
 
     expect(cell(device.db, taskId, "kind")).toBe("deeds");
+  });
+
+  it("gives a dropped push's cell the value this device pushed before", () => {
+    const athena = central();
+    const device = phone();
+    writeCells(device.db, device.clock, "tasks", taskId, {
+      kind: "tasks",
+      name: "Pay rent",
+      created: "2027-01-01",
+      due: "2027-01-01",
+    });
+    syncRefusing(athena, device);
+    writeCells(device.db, device.clock, "tasks", taskId, { due: "2027-02-02" });
+    syncRefusing(athena, device, (record) => record.column === "due");
+
+    dropRejected(device.db, rejectedChanges(device.db)[0]!.id);
+    syncRefusing(athena, device);
+    syncRefusing(athena, device);
+
+    expect(cell(athena, taskId, "due")).toBe("2027-01-01");
+    expect(cell(device.db, taskId, "due")).toBe("2027-01-01");
   });
 
   it("never parks a pull change again once the user drops it", () => {
