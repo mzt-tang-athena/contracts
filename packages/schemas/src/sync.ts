@@ -107,6 +107,18 @@ const migrations: { version: number; statements: string[] }[] = [
         UNIQUE(source,change))`,
     ],
   },
+  {
+    version: 4,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS acked(
+        tbl TEXT, row TEXT, col TEXT, stamp TEXT, val TEXT, node TEXT,
+        PRIMARY KEY(tbl,row,col)) WITHOUT ROWID`,
+      `INSERT OR IGNORE INTO acked(tbl,row,col,stamp,val,node)
+        SELECT tbl,row,col,MAX(stamp),val,node FROM log WHERE pushed=1
+        GROUP BY tbl,row,col`,
+      `DELETE FROM meta WHERE k='cursor'`,
+    ],
+  },
 ];
 
 /** Create the local task, list, clock and log tables. Safe to run again. */
@@ -674,22 +686,39 @@ type LogRow = {
   node: NodeId;
 };
 
+function fromLogRow(entry: LogRow): Change {
+  return change.parse({
+    stamp: entry.stamp,
+    table: entry.tbl,
+    row: entry.row,
+    column: entry.col,
+    value: JSON.parse(entry.val),
+    node: entry.node,
+  });
+}
+
 /** The local changes a client has not pushed yet, in stamp order. */
 export function pendingChanges(db: Db): Change[] {
   return db
     .all<LogRow>(
       "SELECT stamp,tbl,row,col,val,node FROM log WHERE pushed=0 ORDER BY stamp",
     )
-    .map((entry) =>
-      change.parse({
-        stamp: entry.stamp,
-        table: entry.tbl,
-        row: entry.row,
-        column: entry.col,
-        value: JSON.parse(entry.val),
-        node: entry.node,
-      }),
-    );
+    .map(fromLogRow);
+}
+
+function keepAcked(db: Db, record: Change): void {
+  db.run(
+    `INSERT INTO acked(tbl,row,col,stamp,val,node) VALUES(?,?,?,?,?,?)
+      ON CONFLICT(tbl,row,col) DO UPDATE
+      SET stamp=excluded.stamp, val=excluded.val, node=excluded.node
+      WHERE excluded.stamp>acked.stamp`,
+    record.table,
+    record.row,
+    record.column,
+    record.stamp,
+    JSON.stringify(record.value),
+    record.node,
+  );
 }
 
 function markPushedIn(db: Db, changes: readonly Change[]): void {
@@ -701,6 +730,7 @@ function markPushedIn(db: Db, changes: readonly Change[]): void {
       record.row,
       record.column,
     );
+    keepAcked(db, record);
   }
 }
 
@@ -769,16 +799,7 @@ export function centralChangesSince(
       since,
       excludeNode,
     )
-    .map((entry) =>
-      change.parse({
-        stamp: entry.stamp,
-        table: entry.tbl,
-        row: entry.row,
-        column: entry.col,
-        value: JSON.parse(entry.val),
-        node: entry.node,
-      }),
-    );
+    .map(fromLogRow);
   return { changes, seq: maxSeq(db) };
 }
 
@@ -877,6 +898,7 @@ function takeRemote(db: Db, clock: Clock, raw: unknown): Judgement {
   }
   clock.seen(judged.change.stamp);
   if (judged.verdict === "apply") writeCell(db, judged.change);
+  keepAcked(db, judged.change);
   return judged;
 }
 
@@ -1023,16 +1045,23 @@ export function dropRejected(db: Db, id: number): void {
         row,
         column,
       );
-      if (held?.stamp === dropped) {
-        db.run("DELETE FROM clock WHERE tbl=? AND row=? AND col=?", table, row, column);
-        db.run(
-          `UPDATE ${table} SET ${column}=? WHERE id=?`,
-          column === "deleted" ? 0 : null,
-          row,
-        );
-      }
-      db.run("DELETE FROM meta WHERE k='cursor'");
+      if (held?.stamp === dropped) restoreAcked(db, table, row, column);
     }
     db.run("DELETE FROM rejected WHERE id=?", id);
   });
+}
+
+function restoreAcked(db: Db, table: ChangeTable, row: RowId, column: string): void {
+  const acked = db.get<LogRow>(
+    "SELECT stamp,tbl,row,col,val,node FROM acked WHERE tbl=? AND row=? AND col=?",
+    table,
+    row,
+    column,
+  );
+  if (acked !== undefined) {
+    writeCell(db, fromLogRow(acked));
+    return;
+  }
+  db.run("DELETE FROM clock WHERE tbl=? AND row=? AND col=?", table, row, column);
+  db.run(`UPDATE ${table} SET ${column}=? WHERE id=?`, column === "deleted" ? 0 : null, row);
 }

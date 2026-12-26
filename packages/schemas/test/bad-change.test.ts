@@ -313,6 +313,48 @@ describe("a client whose push had a bad change", () => {
     expect(cell(device.db, taskId, "due")).toBe("2027-01-01");
   });
 
+  it("takes another device's value back at once on a drop, with no new pull", () => {
+    const athena = central();
+    recordPush(athena, [fromDesk(base - 5_000, taskId, "kind", "deeds")], { now: () => base });
+    const device = phone();
+    writeCells(device.db, device.clock, "tasks", taskId, { kind: "tasks" });
+    pull(athena, device.db, device.clock, base);
+    push(athena, device.db, device.clock, base);
+    const before = cursor(device.db);
+    const [parked] = rejectedChanges(device.db);
+
+    dropRejected(device.db, parked!.id);
+    dropRejected(device.db, parked!.id);
+
+    expect(cell(device.db, taskId, "kind")).toBe("deeds");
+    expect(cursor(device.db)).toBe(before);
+    expect(rejectedChanges(device.db)).toEqual([]);
+  });
+
+  it("gives a dropped push the server's value on a device that upgraded from 0.13.0", () => {
+    const athena = central();
+    recordPush(athena, [fromDesk(base - 5_000, taskId, "title", "from the desk")], {
+      now: () => base,
+    });
+    const device = phone();
+    writeCells(device.db, device.clock, "tasks", taskId, { due: "2027-01-01" });
+    syncRefusing(athena, device);
+    writeCells(device.db, device.clock, "tasks", taskId, { title: "mine" });
+    pull(athena, device.db, device.clock, base);
+    device.db.run("DROP TABLE acked");
+    device.db.run("UPDATE meta SET v='3' WHERE k='schema_version'");
+
+    migrate(device.db);
+    writeCells(device.db, device.clock, "tasks", taskId, { due: "2027-02-02" });
+    syncRefusing(athena, device, () => true);
+    for (const parked of rejectedChanges(device.db)) dropRejected(device.db, parked.id);
+    syncRefusing(athena, device);
+
+    expect(cell(device.db, taskId, "due")).toBe("2027-01-01");
+    expect(cell(device.db, taskId, "title")).toBe("from the desk");
+    expect(cell(athena, taskId, "title")).toBe("from the desk");
+  });
+
   it("never parks a pull change again once the user drops it", () => {
     const athena = central();
     recordPush(

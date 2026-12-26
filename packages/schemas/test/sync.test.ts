@@ -157,7 +157,7 @@ describe("migrations", () => {
       VALUES('${taskId}','tasks','Old row','2026-12-01','[]','[]','[]','','{}');`);
     old.close();
     const db = openSqlite(file);
-    expect(db.get<{ v: string }>("SELECT v FROM meta WHERE k='schema_version'")?.v).toBe("3");
+    expect(db.get<{ v: string }>("SELECT v FROM meta WHERE k='schema_version'")?.v).toBe("4");
     expect(readTaskRow(db, taskId)).toMatchObject({ name: "Old row", makes: null });
     writeCells(db, new Clock(db, "phone", { now: () => base }), "tasks", otherId, {
       kind: "series",
@@ -168,7 +168,7 @@ describe("migrations", () => {
     expect(readTaskRow(db, otherId)).toMatchObject({ kind: "series", makes: "tasks" });
     db.close();
     const again = openSqlite(file);
-    expect(again.get<{ v: string }>("SELECT v FROM meta WHERE k='schema_version'")?.v).toBe("3");
+    expect(again.get<{ v: string }>("SELECT v FROM meta WHERE k='schema_version'")?.v).toBe("4");
     expect(readTaskRow(again, otherId)).toMatchObject({ kind: "series", makes: "tasks" });
     again.close();
   });
