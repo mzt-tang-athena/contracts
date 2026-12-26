@@ -153,26 +153,26 @@ device.
   forward, so a replayed reply changes nothing.
 - **A drop restores from `acked`.** When the cell still holds the
   dropped change, it takes the `acked` change, value and stamp. With no
-  `acked` change, the cell clears as before. The cursor stays where it
-  is, so a drop costs no pull.
+  `acked` change, the cell clears as before. The cursor does not move,
+  so a drop costs no pull.
 - **The row's kept pull changes try again.** A restored row may now
   pass a cell rule that refused a pulled change. The drop judges each
   `rule` change of that row again, from `rejected` and from `dropped`.
   One that passes lands and leaves its table. The full pull after a
-  drop used to do this, and the 2026-12-25 promise that the cell still
-  follows the server rests on it. So `dropped` now keeps the change and
-  its reason, not only its key.
+  drop used to do this. The 2026-12-25 promise that the cell still
+  follows the server rests on it. For this, `dropped` now keeps the
+  change and its reason, not only its key.
 - **Migration v4 fills the table.** It seeds `acked` from the pushed
   rows of the local log, the newest per cell. It clears the cursor once,
   so the next full pull fills the rest. It adds `change` and `reason`
   to `dropped`. A drop from 0.13.0 has neither, and that full pull
-  fills them in. Schemas 0.13.0 is published, so this is a real
-  migration and not a repair.
+  fills them in. The registry already holds schemas 0.13.0, which is
+  why this is a real migration and not a repair.
 - **Upgrade order.** This fix ships in schemas 0.13.1. The app adopts
   it and ships a release to the phone. Only then does athena's tasks
   server move to 0.13.1. Until athena names a refused change, no phone
-  parks a pushed one. This replaces the order in Consequences, where
-  athena moved first.
+  parks a pushed one. The order in Consequences had athena move first.
+  This one replaces it.
 
 Options we rejected:
 
