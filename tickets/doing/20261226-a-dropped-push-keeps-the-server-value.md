@@ -2,7 +2,7 @@
 title: A dropped push keeps the server's value
 created: 2026-12-26
 priority: high
-assignee:
+assignee: work-laptop
 pr:
 depends: []
 ---
