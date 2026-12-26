@@ -570,6 +570,42 @@ describe("a client whose push had a bad change", () => {
     expect(cell(device.db, taskId, "status")).toBe("active");
   });
 
+  it("restores a dropped pull change that landed underneath a newer edit", () => {
+    const athena = central();
+    const status = fromDesk(base - 4_000, taskId, "status", "active");
+    recordPush(athena, [fromDesk(base - 5_000, taskId, "kind", "deeds"), status], {
+      now: () => base,
+    });
+    const device = phone();
+    applyPull(device.db, device.clock, { changes: [status], seq: 2, now: base });
+    dropRejected(device.db, rejectedChanges(device.db)[0]!.id);
+    writeCells(device.db, device.clock, "tasks", taskId, { kind: "deeds", status: "done" });
+    syncRefusing(athena, device, (record) => record.column === "status");
+
+    dropPushed(device.db);
+
+    expect(cell(athena, taskId, "status")).toBe("active");
+    expect(cell(device.db, taskId, "status")).toBe("active");
+  });
+
+  it("keeps another row's pull change parked when a push drop gives a row back", () => {
+    const athena = central();
+    const device = phone();
+    applyPull(device.db, device.clock, {
+      changes: [fromDesk(base - 4_000, otherId, "status", "active")],
+      seq: 1,
+      now: base,
+    });
+    writeCells(device.db, device.clock, "tasks", otherId, { kind: "deeds" });
+    writeCells(device.db, device.clock, "tasks", taskId, { title: "mine" });
+    syncRefusing(athena, device, (record) => record.row === taskId);
+
+    dropPushed(device.db);
+
+    expect(cell(device.db, otherId, "status")).toBeNull();
+    expect(parkedCells(device.db)).toEqual([["pull", otherId, "status"]]);
+  });
+
   it("shows a retried edit in its cell after the user dropped a newer one", () => {
     const athena = central();
     const device = phone();
