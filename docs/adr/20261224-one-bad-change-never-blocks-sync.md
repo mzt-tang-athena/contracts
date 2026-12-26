@@ -133,3 +133,56 @@ Options we rejected:
   another order. A tombstone keyed by identity does not depend on it.
 - **Never apply a dropped change.** The device would differ from the
   server on that cell for good, with nothing left to show the user.
+
+## Amendment, 2026-12-26: a dropped push takes the server's value back
+
+A dropped push could blank its cell for good. `dropRejected` cleared
+the cell and its stamp, then cleared the cursor so the next pull would
+bring the server's value. A pull leaves out the caller's own node. When
+the server's value came from this device, no pull ever sent it, and the
+cell kept `null`.
+
+The device never kept the server's value for a cell it edited. It
+leaned on the feed to send it again. The fix keeps that value on the
+device.
+
+- **The `acked` table.** For each cell it holds the newest change the
+  server has acknowledged and the device has taken. A push ack writes
+  each accepted change. A pull writes each change the device takes,
+  including one older than the cell's local edit. A stamp only moves
+  forward, so a replayed reply changes nothing.
+- **A drop restores from `acked`.** When the cell still holds the
+  dropped change, it takes the `acked` change, value and stamp. With no
+  `acked` change, the cell clears as before. The cursor stays where it
+  is, so a drop costs no pull.
+- **Migration v4 fills the table.** It seeds `acked` from the pushed
+  rows of the local log, the newest per cell. It clears the cursor once,
+  so the next full pull fills the rest. Schemas 0.13.0 is published, so
+  this is a real migration and not a repair.
+- **Upgrade order.** This fix ships in schemas 0.13.1. The app adopts
+  it and ships a release to the phone. Only then does athena's tasks
+  server move to 0.13.1. Until athena names a refused change, no phone
+  parks a pushed one. This replaces the order in Consequences, where
+  athena moved first.
+
+Options we rejected:
+
+- **A pull that includes the caller's own node after a drop.** It needs
+  a new pull field, so athena must upgrade with the app. Each drop
+  still costs a full pull.
+- **A pull from zero under a throwaway node id.** Each drop costs a
+  full pull, and the app builds its pull URL from the clock's node.
+- **Restore this device's value from the log and keep the cursor
+  clear.** It covers both writers, but each drop still costs a full
+  pull.
+
+Consequences:
+
+- A drop settles at once, offline too. The next pull only adds newer
+  changes.
+- `acked` holds a copy of each synced cell. The device stores about
+  twice the cell data.
+- A pulled change the device parks never enters `acked`. A drop on such
+  a cell gives back the older value the device took, until the user
+  settles the parked pull change.
+- The first sync after the upgrade is a full pull.
