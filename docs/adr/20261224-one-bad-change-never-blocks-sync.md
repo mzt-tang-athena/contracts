@@ -155,6 +155,12 @@ device.
   dropped change, it takes the `acked` change, value and stamp. With no
   `acked` change, the cell clears as before. The cursor does not move,
   so a drop costs no pull.
+- **An unsent edit stays in its cell.** A drop takes the newest of the
+  `acked` change and the edits still in the log. A retry writes its
+  edit back to the cell before it sends it. Without both, two parked
+  edits of one cell could end with the server on one and the device on
+  the other. A retry that the row now refuses stays parked, with the
+  new reason.
 - **The row's kept pull changes try again.** A restored row may now
   pass a cell rule that refused a pulled change. The drop judges each
   `rule` change of that row again, from `rejected` and from `dropped`.
@@ -162,6 +168,15 @@ device.
   drop used to do this. The 2026-12-25 promise that the cell still
   follows the server rests on it. For this, `dropped` now keeps the
   change and its reason, not only its key.
+- **A dropped pull change lands when its row allows it.** The user has
+  nothing left to press for it. The core judges it again on the drop,
+  and after each edit, pull and retry. A parked one still waits for the
+  user, except when a dropped push gives its row back.
+- **An unreadable old entry never blocks a drop.** A later schema may
+  refuse a change an older one kept. A kept pull change like that stays
+  where it is, and a parked one stays in the user's list. An `acked`
+  value like that goes back to its cell unread, since the server still
+  holds it.
 - **Migration v4 fills the table.** It seeds `acked` from the pushed
   rows of the local log, the newest per cell. It clears the cursor once,
   so the next full pull fills the rest. It adds `change` and `reason`
