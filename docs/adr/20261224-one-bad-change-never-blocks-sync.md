@@ -165,9 +165,9 @@ device.
 - **Migration v4 fills the table.** It seeds `acked` from the pushed
   rows of the local log, the newest per cell. It clears the cursor once,
   so the next full pull fills the rest. It adds `change` and `reason`
-  to `dropped`. A drop from 0.13.0 has neither, so only that full pull
-  can land it. Schemas 0.13.0 is published, so this is a real migration
-  and not a repair.
+  to `dropped`. A drop from 0.13.0 has neither, and that full pull
+  fills them in. Schemas 0.13.0 is published, so this is a real
+  migration and not a repair.
 - **Upgrade order.** This fix ships in schemas 0.13.1. The app adopts
   it and ships a release to the phone. Only then does athena's tasks
   server move to 0.13.1. Until athena names a refused change, no phone

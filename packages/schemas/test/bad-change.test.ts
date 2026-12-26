@@ -270,6 +270,13 @@ describe("a client whose push had a bad change", () => {
     pull(athena, device.db, device.clock, base);
   }
 
+  function returnToVersion3(db: Db): void {
+    db.run("DROP TABLE acked");
+    db.run("ALTER TABLE dropped DROP COLUMN change");
+    db.run("ALTER TABLE dropped DROP COLUMN reason");
+    db.run("UPDATE meta SET v='3' WHERE k='schema_version'");
+  }
+
   function parkedCells(db: Db): [string, unknown, unknown][] {
     return rejectedChanges(db).map((entry) => {
       const { row, column } = entry.change as Change;
@@ -341,10 +348,7 @@ describe("a client whose push had a bad change", () => {
     syncRefusing(athena, device);
     writeCells(device.db, device.clock, "tasks", taskId, { title: "mine" });
     pull(athena, device.db, device.clock, base);
-    device.db.run("DROP TABLE acked");
-    device.db.run("DROP TABLE dropped");
-    device.db.run("CREATE TABLE dropped(change_key TEXT PRIMARY KEY) WITHOUT ROWID");
-    device.db.run("UPDATE meta SET v='3' WHERE k='schema_version'");
+    returnToVersion3(device.db);
 
     migrate(device.db);
     writeCells(device.db, device.clock, "tasks", taskId, { due: "2027-02-02" });
@@ -355,6 +359,31 @@ describe("a client whose push had a bad change", () => {
     expect(cell(device.db, taskId, "due")).toBe("2027-01-01");
     expect(cell(device.db, taskId, "title")).toBe("from the desk");
     expect(cell(athena, taskId, "title")).toBe("from the desk");
+  });
+
+  it("lands a pull change dropped on 0.13.0 once a dropped push gives its row back", () => {
+    const athena = central();
+    recordPush(
+      athena,
+      [
+        fromDesk(base - 5_000, taskId, "kind", "deeds"),
+        fromDesk(base - 4_000, taskId, "status", "active"),
+      ],
+      { now: () => base },
+    );
+    const device = phone();
+    writeCells(device.db, device.clock, "tasks", taskId, { kind: "tasks" });
+    pull(athena, device.db, device.clock, base);
+    dropRejected(device.db, rejectedChanges(device.db)[0]!.id);
+    returnToVersion3(device.db);
+
+    migrate(device.db);
+    push(athena, device.db, device.clock, base);
+    pull(athena, device.db, device.clock, base);
+    dropRejected(device.db, rejectedChanges(device.db)[0]!.id);
+
+    expect(cell(device.db, taskId, "kind")).toBe("deeds");
+    expect(cell(device.db, taskId, "status")).toBe("active");
   });
 
   it("never parks a pull change again once the user drops it", () => {

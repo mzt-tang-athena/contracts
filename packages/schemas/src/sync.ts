@@ -862,8 +862,15 @@ export function applyPull(
     clock.observeServerTime(parsed.now);
     restampPastGuard(db, clock);
     const taken = takeEach(parsed.changes, (raw) => takeRemote(db, clock, raw));
-    const rejected = taken.rejected.filter((rejection) => !wasDropped(db, rejection.change));
-    for (const rejection of rejected) keepRejected(db, "pull", rejection);
+    const rejected: Rejection[] = [];
+    for (const rejection of taken.rejected) {
+      if (wasDropped(db, rejection.change)) {
+        keepDropped(db, rejection);
+      } else {
+        keepRejected(db, "pull", rejection);
+        rejected.push(rejection);
+      }
+    }
     db.run(
       "INSERT INTO meta(k,v) VALUES('cursor',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
       String(parsed.seq),
@@ -917,6 +924,15 @@ function droppedKey(raw: unknown): string {
 
 function wasDropped(db: Db, raw: unknown): boolean {
   return db.get("SELECT 1 FROM dropped WHERE change_key=?", droppedKey(raw)) !== undefined;
+}
+
+function keepDropped(db: Db, rejection: Pick<Rejection, "change" | "reason">): void {
+  db.run(
+    "INSERT INTO dropped(change_key,change,reason) VALUES(?,?,?) ON CONFLICT(change_key) DO UPDATE SET change=excluded.change, reason=excluded.reason",
+    droppedKey(rejection.change),
+    JSON.stringify(rejection.change),
+    rejection.reason,
+  );
 }
 
 function unlog(db: Db, record: Change): void {
@@ -1045,12 +1061,7 @@ export function dropRejected(db: Db, id: number): void {
     const raw: unknown = JSON.parse(entry.change);
     const record = change.safeParse(raw);
     if (entry.source === "pull") {
-      db.run(
-        "INSERT OR IGNORE INTO dropped(change_key,change,reason) VALUES(?,?,?)",
-        droppedKey(raw),
-        entry.change,
-        entry.reason,
-      );
+      keepDropped(db, { change: raw, reason: entry.reason });
     } else if (record.success) {
       const { table, row, column, stamp: dropped } = record.data;
       const held = db.get<{ stamp: string }>(
