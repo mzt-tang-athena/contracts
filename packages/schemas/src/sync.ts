@@ -107,6 +107,20 @@ const migrations: { version: number; statements: string[] }[] = [
         UNIQUE(source,change))`,
     ],
   },
+  {
+    version: 4,
+    statements: [
+      `CREATE TABLE IF NOT EXISTS acked(
+        tbl TEXT, row TEXT, col TEXT, stamp TEXT, val TEXT, node TEXT,
+        PRIMARY KEY(tbl,row,col)) WITHOUT ROWID`,
+      `INSERT OR IGNORE INTO acked(tbl,row,col,stamp,val,node)
+        SELECT tbl,row,col,MAX(stamp),val,node FROM log WHERE pushed=1
+        GROUP BY tbl,row,col`,
+      `DELETE FROM meta WHERE k='cursor'`,
+      `ALTER TABLE dropped ADD COLUMN change TEXT`,
+      `ALTER TABLE dropped ADD COLUMN reason TEXT`,
+    ],
+  },
 ];
 
 /** Create the local task, list, clock and log tables. Safe to run again. */
@@ -406,9 +420,27 @@ function judge(db: Db, raw: unknown, nowMs: number): Judgement {
   if (withinGuard(record.stamp, nowMs) === null) {
     return refuse("ahead", new StampAheadError(record.stamp, nowMs).message);
   }
+  const judged = judgeCell(db, record);
+  return judged.verdict === "reject" ? refuse(judged.reason, judged.message) : judged;
+}
+
+function judgeStored(db: Db, raw: unknown): Judgement {
+  const parsed = change.safeParse(raw);
+  if (parsed.success) return judgeCell(db, parsed.data);
+  return {
+    verdict: "reject",
+    reason: "schema",
+    message: describeIssues(parsed.error),
+    stamp: null,
+  };
+}
+
+function judgeCell(db: Db, record: Change): Judgement {
   if (isStale(db, record)) return { verdict: "stale", change: record };
   const refused = ruleRefusal(db, record);
-  if (refused !== null) return refuse("rule", refused);
+  if (refused !== null) {
+    return { verdict: "reject", reason: "rule", message: refused, stamp: record.stamp };
+  }
   return { verdict: "apply", change: record };
 }
 
@@ -450,6 +482,7 @@ function writeCellsIn(
       clock.node,
     );
   }
+  landPulls(db, droppedPulls(db));
 }
 
 /** Write cells in one transaction, giving each cell its own stamp. */
@@ -674,22 +707,43 @@ type LogRow = {
   node: NodeId;
 };
 
+function storedChange(entry: LogRow): Change {
+  return {
+    stamp: entry.stamp,
+    table: entry.tbl,
+    row: entry.row,
+    column: entry.col,
+    value: JSON.parse(entry.val),
+    node: entry.node,
+  } as Change;
+}
+
+function fromLogRow(entry: LogRow): Change {
+  return change.parse(storedChange(entry));
+}
+
 /** The local changes a client has not pushed yet, in stamp order. */
 export function pendingChanges(db: Db): Change[] {
   return db
     .all<LogRow>(
       "SELECT stamp,tbl,row,col,val,node FROM log WHERE pushed=0 ORDER BY stamp",
     )
-    .map((entry) =>
-      change.parse({
-        stamp: entry.stamp,
-        table: entry.tbl,
-        row: entry.row,
-        column: entry.col,
-        value: JSON.parse(entry.val),
-        node: entry.node,
-      }),
-    );
+    .map(fromLogRow);
+}
+
+function keepAcked(db: Db, record: Change): void {
+  db.run(
+    `INSERT INTO acked(tbl,row,col,stamp,val,node) VALUES(?,?,?,?,?,?)
+      ON CONFLICT(tbl,row,col) DO UPDATE
+      SET stamp=excluded.stamp, val=excluded.val, node=excluded.node
+      WHERE excluded.stamp>acked.stamp`,
+    record.table,
+    record.row,
+    record.column,
+    record.stamp,
+    JSON.stringify(record.value),
+    record.node,
+  );
 }
 
 function markPushedIn(db: Db, changes: readonly Change[]): void {
@@ -701,6 +755,7 @@ function markPushedIn(db: Db, changes: readonly Change[]): void {
       record.row,
       record.column,
     );
+    keepAcked(db, record);
   }
 }
 
@@ -769,16 +824,7 @@ export function centralChangesSince(
       since,
       excludeNode,
     )
-    .map((entry) =>
-      change.parse({
-        stamp: entry.stamp,
-        table: entry.tbl,
-        row: entry.row,
-        column: entry.col,
-        value: JSON.parse(entry.val),
-        node: entry.node,
-      }),
-    );
+    .map(fromLogRow);
   return { changes, seq: maxSeq(db) };
 }
 
@@ -832,8 +878,16 @@ export function applyPull(
     clock.observeServerTime(parsed.now);
     restampPastGuard(db, clock);
     const taken = takeEach(parsed.changes, (raw) => takeRemote(db, clock, raw));
-    const rejected = taken.rejected.filter((rejection) => !wasDropped(db, rejection.change));
-    for (const rejection of rejected) keepRejected(db, "pull", rejection);
+    const rejected: Rejection[] = [];
+    for (const rejection of taken.rejected) {
+      if (wasDropped(db, rejection.change)) {
+        keepDropped(db, rejection);
+      } else {
+        keepRejected(db, "pull", rejection);
+        rejected.push(rejection);
+      }
+    }
+    landPulls(db, droppedPulls(db));
     db.run(
       "INSERT INTO meta(k,v) VALUES('cursor',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
       String(parsed.seq),
@@ -877,6 +931,7 @@ function takeRemote(db: Db, clock: Clock, raw: unknown): Judgement {
   }
   clock.seen(judged.change.stamp);
   if (judged.verdict === "apply") writeCell(db, judged.change);
+  keepAcked(db, judged.change);
   return judged;
 }
 
@@ -886,6 +941,15 @@ function droppedKey(raw: unknown): string {
 
 function wasDropped(db: Db, raw: unknown): boolean {
   return db.get("SELECT 1 FROM dropped WHERE change_key=?", droppedKey(raw)) !== undefined;
+}
+
+function keepDropped(db: Db, rejection: Pick<Rejection, "change" | "reason">): void {
+  db.run(
+    "INSERT INTO dropped(change_key,change,reason) VALUES(?,?,?) ON CONFLICT(change_key) DO UPDATE SET change=excluded.change, reason=excluded.reason",
+    droppedKey(rejection.change),
+    JSON.stringify(rejection.change),
+    rejection.reason,
+  );
 }
 
 function unlog(db: Db, record: Change): void {
@@ -975,46 +1039,51 @@ export function retryRejected(db: Db, clock: Clock, id: number): boolean {
     );
     if (entry === undefined) return false;
     const raw: unknown = JSON.parse(entry.change);
-    if (entry.source === "push") {
-      const record = change.safeParse(raw);
-      if (!record.success) return false;
+    const judged = entry.source === "push" ? queueAgain(db, raw) : takeRemote(db, clock, raw);
+    if (judged.verdict === "reject") {
       db.run(
-        "INSERT OR IGNORE INTO log(stamp,tbl,row,col,val,node,pushed) VALUES(?,?,?,?,?,?,0)",
-        record.data.stamp,
-        record.data.table,
-        record.data.row,
-        record.data.column,
-        JSON.stringify(record.data.value),
-        record.data.node,
+        "UPDATE rejected SET reason=?, message=? WHERE id=?",
+        judged.reason,
+        judged.message,
+        id,
       );
-    } else {
-      const judged = takeRemote(db, clock, raw);
-      if (judged.verdict === "reject") {
-        db.run(
-          "UPDATE rejected SET reason=?, message=? WHERE id=?",
-          judged.reason,
-          judged.message,
-          id,
-        );
-        return false;
-      }
+      return false;
     }
     db.run("DELETE FROM rejected WHERE id=?", id);
+    landPulls(db, droppedPulls(db));
     return true;
   });
 }
 
+function queueAgain(db: Db, raw: unknown): Judgement {
+  const judged = judgeStored(db, raw);
+  if (judged.verdict === "reject") return judged;
+  const record = judged.change;
+  if (judged.verdict === "apply") writeCell(db, record);
+  db.run(
+    "INSERT OR IGNORE INTO log(stamp,tbl,row,col,val,node,pushed) VALUES(?,?,?,?,?,?,0)",
+    record.stamp,
+    record.table,
+    record.row,
+    record.column,
+    JSON.stringify(record.value),
+    record.node,
+  );
+  return judged;
+}
+
 export function dropRejected(db: Db, id: number): void {
   db.transaction(() => {
-    const entry = db.get<{ source: RejectedSource; change: string }>(
-      "SELECT source, change FROM rejected WHERE id=?",
+    const entry = db.get<{ source: RejectedSource; change: string; reason: RejectReason }>(
+      "SELECT source, change, reason FROM rejected WHERE id=?",
       id,
     );
     if (entry === undefined) return;
     const raw: unknown = JSON.parse(entry.change);
     const record = change.safeParse(raw);
     if (entry.source === "pull") {
-      db.run("INSERT OR IGNORE INTO dropped(change_key) VALUES(?)", droppedKey(raw));
+      keepDropped(db, { change: raw, reason: entry.reason });
+      landPulls(db, droppedPulls(db));
     } else if (record.success) {
       const { table, row, column, stamp: dropped } = record.data;
       const held = db.get<{ stamp: string }>(
@@ -1024,15 +1093,71 @@ export function dropRejected(db: Db, id: number): void {
         column,
       );
       if (held?.stamp === dropped) {
-        db.run("DELETE FROM clock WHERE tbl=? AND row=? AND col=?", table, row, column);
-        db.run(
-          `UPDATE ${table} SET ${column}=? WHERE id=?`,
-          column === "deleted" ? 0 : null,
-          row,
-        );
+        restoreCell(db, table, row, column);
+        landPulls(db, [...parkedPulls(db, row), ...droppedPulls(db)]);
       }
-      db.run("DELETE FROM meta WHERE k='cursor'");
     }
     db.run("DELETE FROM rejected WHERE id=?", id);
   });
+}
+
+function restoreCell(db: Db, table: ChangeTable, row: RowId, column: string): void {
+  const newest = db.get<LogRow>(
+    `SELECT stamp,tbl,row,col,val,node FROM acked WHERE tbl=? AND row=? AND col=?
+      UNION ALL
+      SELECT stamp,tbl,row,col,val,node FROM log WHERE pushed=0 AND tbl=? AND row=? AND col=?
+      ORDER BY stamp DESC LIMIT 1`,
+    table,
+    row,
+    column,
+    table,
+    row,
+    column,
+  );
+  if (newest !== undefined) {
+    writeCell(db, storedChange(newest));
+    return;
+  }
+  db.run("DELETE FROM clock WHERE tbl=? AND row=? AND col=?", table, row, column);
+  db.run(`UPDATE ${table} SET ${column}=? WHERE id=?`, column === "deleted" ? 0 : null, row);
+}
+
+type KeptPull = { raw: unknown; settle: () => void };
+
+function parkedPulls(db: Db, row: RowId): KeptPull[] {
+  return db
+    .all<{ id: number; change: string }>(
+      "SELECT id, change FROM rejected WHERE source='pull' AND reason='rule'",
+    )
+    .map((entry) => ({
+      raw: JSON.parse(entry.change),
+      settle: () => db.run("DELETE FROM rejected WHERE id=?", entry.id),
+    }))
+    .filter((entry) => entry.raw.row === row);
+}
+
+function droppedPulls(db: Db): KeptPull[] {
+  return db
+    .all<{ change_key: string; change: string }>(
+      "SELECT change_key, change FROM dropped WHERE reason='rule'",
+    )
+    .map((entry) => ({
+      raw: JSON.parse(entry.change),
+      settle: () => db.run("DELETE FROM dropped WHERE change_key=?", entry.change_key),
+    }));
+}
+
+function landPulls(db: Db, kept: readonly KeptPull[]): void {
+  const still = new Set(
+    takeEach(
+      kept.map((entry) => entry.raw),
+      (raw) => {
+        const judged = judgeStored(db, raw);
+        if (judged.verdict === "apply") writeCell(db, judged.change);
+        if (judged.verdict !== "reject") keepAcked(db, judged.change);
+        return judged;
+      },
+    ).rejected.map((rejection) => rejection.change),
+  );
+  for (const entry of kept) if (!still.has(entry.raw)) entry.settle();
 }

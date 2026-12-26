@@ -251,6 +251,32 @@ describe("a client whose push had a bad change", () => {
     applyPull(db, clock, { ...centralChangesSince(athena, since, clock.node), now });
   }
 
+  function syncRefusing(
+    athena: Db,
+    device: ReturnType<typeof phone>,
+    refuse: (change: Change) => boolean = () => false,
+  ): void {
+    const sent = pendingChanges(device.db);
+    const result = recordPush(athena, sent.filter((record) => !refuse(record)), { now: () => base });
+    const rejected = sent
+      .filter(refuse)
+      .map((record) => ({ change: record, reason: "rule" as const, message: "refused" }));
+    applyPushResponse(
+      device.db,
+      device.clock,
+      { accepted: result.accepted, seq: result.seq, now: base, rejected },
+      sent,
+    );
+    pull(athena, device.db, device.clock, base);
+  }
+
+  function returnToVersion3(db: Db): void {
+    db.run("DROP TABLE acked");
+    db.run("ALTER TABLE dropped DROP COLUMN change");
+    db.run("ALTER TABLE dropped DROP COLUMN reason");
+    db.run("UPDATE meta SET v='3' WHERE k='schema_version'");
+  }
+
   function parkedCells(db: Db): [string, unknown, unknown][] {
     return rejectedChanges(db).map((entry) => {
       const { row, column } = entry.change as Change;
@@ -271,6 +297,364 @@ describe("a client whose push had a bad change", () => {
     pull(athena, device.db, device.clock, base);
 
     expect(cell(device.db, taskId, "kind")).toBe("deeds");
+  });
+
+  it("gives a dropped push's cell the value this device pushed before", () => {
+    const athena = central();
+    const device = phone();
+    writeCells(device.db, device.clock, "tasks", taskId, {
+      kind: "tasks",
+      name: "Pay rent",
+      created: "2027-01-01",
+      due: "2027-01-01",
+    });
+    syncRefusing(athena, device);
+    writeCells(device.db, device.clock, "tasks", taskId, { due: "2027-02-02" });
+    syncRefusing(athena, device, (record) => record.column === "due");
+
+    dropRejected(device.db, rejectedChanges(device.db)[0]!.id);
+    syncRefusing(athena, device);
+    syncRefusing(athena, device);
+
+    expect(cell(athena, taskId, "due")).toBe("2027-01-01");
+    expect(cell(device.db, taskId, "due")).toBe("2027-01-01");
+  });
+
+  it("takes another device's value back at once on a drop, with no new pull", () => {
+    const athena = central();
+    recordPush(athena, [fromDesk(base - 5_000, taskId, "kind", "deeds")], { now: () => base });
+    const device = phone();
+    writeCells(device.db, device.clock, "tasks", taskId, { kind: "tasks" });
+    pull(athena, device.db, device.clock, base);
+    push(athena, device.db, device.clock, base);
+    const before = cursor(device.db);
+    const [parked] = rejectedChanges(device.db);
+
+    dropRejected(device.db, parked!.id);
+    dropRejected(device.db, parked!.id);
+
+    expect(cell(device.db, taskId, "kind")).toBe("deeds");
+    expect(cursor(device.db)).toBe(before);
+    expect(rejectedChanges(device.db)).toEqual([]);
+  });
+
+  it("gives a dropped push the server's value on a device that upgraded from 0.13.0", () => {
+    const athena = central();
+    recordPush(athena, [fromDesk(base - 5_000, taskId, "title", "from the desk")], {
+      now: () => base,
+    });
+    const device = phone();
+    writeCells(device.db, device.clock, "tasks", taskId, { due: "2027-01-01" });
+    syncRefusing(athena, device);
+    writeCells(device.db, device.clock, "tasks", taskId, { title: "mine" });
+    pull(athena, device.db, device.clock, base);
+    returnToVersion3(device.db);
+
+    migrate(device.db);
+    writeCells(device.db, device.clock, "tasks", taskId, { due: "2027-02-02" });
+    syncRefusing(athena, device, () => true);
+    for (const parked of rejectedChanges(device.db)) dropRejected(device.db, parked.id);
+    syncRefusing(athena, device);
+
+    expect(cell(device.db, taskId, "due")).toBe("2027-01-01");
+    expect(cell(device.db, taskId, "title")).toBe("from the desk");
+    expect(cell(athena, taskId, "title")).toBe("from the desk");
+  });
+
+  it("lands a pull change dropped on 0.13.0 once a dropped push gives its row back", () => {
+    const athena = central();
+    recordPush(
+      athena,
+      [
+        fromDesk(base - 5_000, taskId, "kind", "deeds"),
+        fromDesk(base - 4_000, taskId, "status", "active"),
+      ],
+      { now: () => base },
+    );
+    const device = phone();
+    writeCells(device.db, device.clock, "tasks", taskId, { kind: "tasks" });
+    pull(athena, device.db, device.clock, base);
+    dropRejected(device.db, rejectedChanges(device.db)[0]!.id);
+    returnToVersion3(device.db);
+
+    migrate(device.db);
+    push(athena, device.db, device.clock, base);
+    pull(athena, device.db, device.clock, base);
+    dropRejected(device.db, rejectedChanges(device.db)[0]!.id);
+
+    expect(cell(device.db, taskId, "kind")).toBe("deeds");
+    expect(cell(device.db, taskId, "status")).toBe("active");
+  });
+
+  function twoRefusedTitles(athena: Db, device: ReturnType<typeof phone>): number[] {
+    writeCells(device.db, device.clock, "tasks", taskId, { title: "first" });
+    syncRefusing(athena, device);
+    writeCells(device.db, device.clock, "tasks", taskId, { title: "second" });
+    writeCells(device.db, device.clock, "tasks", taskId, { title: "third" });
+    syncRefusing(athena, device, () => true);
+    return rejectedChanges(device.db).map((entry) => entry.id);
+  }
+
+  function dropPushed(db: Db): void {
+    for (const entry of rejectedChanges(db)) {
+      if (entry.source === "push") dropRejected(db, entry.id);
+    }
+  }
+
+  it("restores the newest server value when the feed sends an older one last", () => {
+    const athena = central();
+    const newer = fromDesk(base - 1_000, taskId, "title", "newer");
+    const older = fromDesk(base - 2_000, taskId, "title", "older");
+    recordPush(athena, [newer, older], { now: () => base });
+    const device = phone();
+    pull(athena, device.db, device.clock, base);
+    writeCells(device.db, device.clock, "tasks", taskId, { title: "mine" });
+    syncRefusing(athena, device, () => true);
+
+    dropPushed(device.db);
+
+    expect(cell(device.db, taskId, "title")).toBe("newer");
+  });
+
+  it("restores the newest pushed value on a device that upgraded from 0.13.0", () => {
+    const athena = central();
+    const device = phone();
+    for (const title of ["one", "two"]) {
+      writeCells(device.db, device.clock, "tasks", taskId, { title });
+      syncRefusing(athena, device);
+    }
+    returnToVersion3(device.db);
+    migrate(device.db);
+    writeCells(device.db, device.clock, "tasks", taskId, { title: "mine" });
+    syncRefusing(athena, device, () => true);
+
+    dropPushed(device.db);
+
+    expect(cell(device.db, taskId, "title")).toBe("two");
+  });
+
+  it("leaves a newer edit alone when the user drops an older refused one", () => {
+    const athena = central();
+    const device = phone();
+    writeCells(device.db, device.clock, "tasks", taskId, { title: "refused" });
+    syncRefusing(athena, device, () => true);
+    writeCells(device.db, device.clock, "tasks", taskId, { title: "newer" });
+
+    dropPushed(device.db);
+
+    expect(cell(device.db, taskId, "title")).toBe("newer");
+  });
+
+  it("leaves a newer parked edit in its cell when the user drops an older one", () => {
+    const athena = central();
+    const device = phone();
+    const [second] = twoRefusedTitles(athena, device);
+
+    dropRejected(device.db, second!);
+
+    expect(cell(device.db, taskId, "title")).toBe("third");
+  });
+
+  it("takes a later server change on a cell a drop restored", () => {
+    const athena = central();
+    recordPush(athena, [fromDesk(base - 2_000, taskId, "title", "desk")], { now: () => base });
+    const device = phone();
+    pull(athena, device.db, device.clock, base);
+    writeCells(device.db, device.clock, "tasks", taskId, { title: "mine" });
+    syncRefusing(athena, device, () => true);
+    dropPushed(device.db);
+
+    recordPush(athena, [fromDesk(base - 1_000, taskId, "title", "desk later")], {
+      now: () => base,
+    });
+    pull(athena, device.db, device.clock, base);
+
+    expect(cell(device.db, taskId, "title")).toBe("desk later");
+  });
+
+  it("keeps a pull change parked while its row still breaks the rule", () => {
+    const athena = central();
+    const device = phone();
+    writeCells(device.db, device.clock, "tasks", taskId, { kind: "tasks" });
+    syncRefusing(athena, device);
+    applyPull(device.db, device.clock, {
+      changes: [fromDesk(base + 1_000, taskId, "status", "active")],
+      seq: 1,
+      now: base,
+    });
+    writeCells(device.db, device.clock, "tasks", taskId, { title: "mine" });
+    syncRefusing(athena, device, () => true);
+
+    dropPushed(device.db);
+
+    expect(cell(device.db, taskId, "status")).toBeNull();
+    expect(parkedCells(device.db)).toEqual([["pull", taskId, "status"]]);
+  });
+
+  describe("a pull change the user drops while its row refuses it", () => {
+    const refused = fromDesk(base - 4_000, taskId, "status", "active");
+
+    function withParkedStatus() {
+      const device = phone();
+      applyPull(device.db, device.clock, { changes: [refused], seq: 1, now: base });
+      return device;
+    }
+
+    it("lands on the drop when an edit already made the row accept it", () => {
+      const { db, clock } = withParkedStatus();
+      writeCells(db, clock, "tasks", taskId, { kind: "deeds" });
+
+      dropRejected(db, rejectedChanges(db)[0]!.id);
+
+      expect(cell(db, taskId, "status")).toBe("active");
+      expect(rejectedChanges(db)).toEqual([]);
+    });
+
+    it("lands once a later edit makes the row accept it", () => {
+      const { db, clock } = withParkedStatus();
+      dropRejected(db, rejectedChanges(db)[0]!.id);
+      expect(cell(db, taskId, "status")).toBeUndefined();
+
+      writeCells(db, clock, "tasks", taskId, { kind: "deeds" });
+
+      expect(cell(db, taskId, "status")).toBe("active");
+    });
+
+    it("lands once a later pull makes the row accept it", () => {
+      const { db, clock } = withParkedStatus();
+      dropRejected(db, rejectedChanges(db)[0]!.id);
+
+      const kind = fromDesk(base - 1_000, taskId, "kind", "deeds");
+      applyPull(db, clock, { changes: [kind], seq: 2, now: base });
+
+      expect(cell(db, taskId, "status")).toBe("active");
+    });
+
+    it("lands once a retried edit makes the row accept it", () => {
+      const athena = central();
+      const device = withParkedStatus();
+      writeCells(device.db, device.clock, "tasks", taskId, { kind: "deeds" });
+      writeCells(device.db, device.clock, "tasks", taskId, { kind: "deeds" });
+      syncRefusing(athena, device, () => true);
+      const [status, older, newer] = rejectedChanges(device.db).map((entry) => entry.id);
+      dropRejected(device.db, newer!);
+      dropRejected(device.db, status!);
+      expect(cell(device.db, taskId, "status")).toBeNull();
+
+      retryRejected(device.db, device.clock, older!);
+
+      expect(cell(device.db, taskId, "status")).toBe("active");
+    });
+  });
+
+  it("restores a pull change that an earlier drop landed", () => {
+    const athena = central();
+    recordPush(
+      athena,
+      [
+        fromDesk(base - 5_000, taskId, "kind", "deeds"),
+        fromDesk(base - 4_000, taskId, "status", "active"),
+      ],
+      { now: () => base },
+    );
+    const device = phone();
+    writeCells(device.db, device.clock, "tasks", taskId, { kind: "tasks" });
+    pull(athena, device.db, device.clock, base);
+    push(athena, device.db, device.clock, base);
+    dropPushed(device.db);
+    writeCells(device.db, device.clock, "tasks", taskId, { status: "done" });
+    syncRefusing(athena, device, () => true);
+
+    dropPushed(device.db);
+
+    expect(cell(device.db, taskId, "status")).toBe("active");
+  });
+
+  it("shows a retried edit in its cell after the user dropped a newer one", () => {
+    const athena = central();
+    const device = phone();
+    const [second, third] = twoRefusedTitles(athena, device);
+
+    dropRejected(device.db, third!);
+    expect(cell(device.db, taskId, "title")).toBe("first");
+    expect(retryRejected(device.db, device.clock, second!)).toBe(true);
+    expect(cell(device.db, taskId, "title")).toBe("second");
+
+    syncRefusing(athena, device);
+    expect(cell(athena, taskId, "title")).toBe("second");
+    expect(cell(device.db, taskId, "title")).toBe("second");
+  });
+
+  it("drops to an older edit that still waits to be sent", () => {
+    const athena = central();
+    const device = phone();
+    const [second, third] = twoRefusedTitles(athena, device);
+
+    retryRejected(device.db, device.clock, second!);
+    dropRejected(device.db, third!);
+    expect(cell(device.db, taskId, "title")).toBe("second");
+
+    syncRefusing(athena, device);
+    expect(cell(athena, taskId, "title")).toBe("second");
+    expect(cell(device.db, taskId, "title")).toBe("second");
+  });
+
+  it("keeps a retried edit parked when its row now breaks the rule", () => {
+    const athena = central();
+    const device = phone();
+    writeCells(device.db, device.clock, "tasks", taskId, { kind: "deeds" });
+    writeCells(device.db, device.clock, "tasks", taskId, { status: "active" });
+    writeCells(device.db, device.clock, "tasks", taskId, { status: "done" });
+    syncRefusing(athena, device, () => true);
+    const [kind, active, done] = rejectedChanges(device.db).map((entry) => entry.id);
+    dropRejected(device.db, done!);
+    dropRejected(device.db, kind!);
+
+    expect(retryRejected(device.db, device.clock, active!)).toBe(false);
+
+    expect(rejectedChanges(device.db)).toMatchObject([
+      { id: active, reason: "rule", message: "only a deed has a status" },
+    ]);
+    expect(pendingChanges(device.db)).toEqual([]);
+    expect(cell(device.db, taskId, "status")).toBeNull();
+  });
+
+  for (const [label, row] of [
+    ["another row", otherId],
+    ["the same row", taskId],
+  ] as const) {
+    it(`settles a drop and keeps a pull change on ${label} that this version cannot read`, () => {
+      const athena = central();
+      const device = phone();
+      writeCells(device.db, device.clock, "tasks", taskId, { title: "first" });
+      syncRefusing(athena, device);
+      writeCells(device.db, device.clock, "tasks", taskId, { title: "mine" });
+      syncRefusing(athena, device, () => true);
+      device.db.run(
+        "INSERT INTO rejected(source,change,reason,message) VALUES('pull',?,'rule','refused')",
+        JSON.stringify(fromDesk(base - 4_000, row, "retired_column", "x")),
+      );
+
+      dropPushed(device.db);
+
+      expect(cell(device.db, taskId, "title")).toBe("first");
+      expect(parkedCells(device.db)).toEqual([["pull", row, "retired_column"]]);
+    });
+  }
+
+  it("settles a drop when this version cannot read the server's older value", () => {
+    const athena = central();
+    const device = phone();
+    writeCells(device.db, device.clock, "tasks", taskId, { due: "2027-02-01" });
+    syncRefusing(athena, device);
+    device.db.run("UPDATE acked SET val=?", JSON.stringify("2027-02-30"));
+    writeCells(device.db, device.clock, "tasks", taskId, { due: "2027-03-01" });
+    syncRefusing(athena, device, () => true);
+
+    dropPushed(device.db);
+
+    expect(cell(device.db, taskId, "due")).toBe("2027-02-30");
+    expect(rejectedChanges(device.db)).toEqual([]);
   });
 
   it("never parks a pull change again once the user drops it", () => {
@@ -298,11 +682,43 @@ describe("a client whose push had a bad change", () => {
 
     dropRejected(device.db, fromPull!.id);
     dropRejected(device.db, mine!.id);
-    pull(athena, device.db, device.clock, base);
+    applyPull(device.db, device.clock, {
+      ...centralChangesSince(athena, 0, device.clock.node),
+      now: base,
+    });
 
     expect(parkedCells(device.db)).toEqual([["push", otherId, "kind"]]);
     expect(cell(device.db, taskId, "kind")).toBe("deeds");
   });
+
+  for (const [label, dropsThePull] of [
+    ["the user dropped", true],
+    ["still parked", false],
+  ] as const) {
+    it(`lands a pull change ${label} once a dropped push gives its row back`, () => {
+      const athena = central();
+      recordPush(
+        athena,
+        [
+          fromDesk(base - 5_000, otherId, "kind", "deeds"),
+          fromDesk(base - 4_000, otherId, "status", "active"),
+        ],
+        { now: () => base },
+      );
+      const device = phone();
+      writeCells(device.db, device.clock, "tasks", otherId, { kind: "tasks" });
+      pull(athena, device.db, device.clock, base);
+      push(athena, device.db, device.clock, base);
+      const [fromPull, mine] = rejectedChanges(device.db);
+
+      if (dropsThePull) dropRejected(device.db, fromPull!.id);
+      dropRejected(device.db, mine!.id);
+
+      expect(cell(device.db, otherId, "kind")).toBe("deeds");
+      expect(cell(device.db, otherId, "status")).toBe("active");
+      expect(rejectedChanges(device.db)).toEqual([]);
+    });
+  }
 
   for (const [label, rejection] of [
     ["no change", { reason: "rule", message: "refused" }],
@@ -346,6 +762,7 @@ describe("a client whose push had a bad change", () => {
   it("repairs a database that an earlier build of migration v3 left without the dropped table", () => {
     const { db, clock } = phone();
     db.run("DROP TABLE dropped");
+    db.run("UPDATE meta SET v='3' WHERE k='schema_version'");
     migrate(db);
     const status = fromDesk(base - 2_000, taskId, "status", "active");
 

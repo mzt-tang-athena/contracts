@@ -31,7 +31,7 @@ node packages/schemas/dist/vault-check-bin.js --stdin \
 From the registry, the package bin puts it in `node_modules/.bin`:
 
 ```sh
-npm install @mzt-tang-athena/schemas@^0.13.0
+npm install @mzt-tang-athena/schemas@^0.13.1
 node_modules/.bin/vault-check --vault ~/vault/main
 ```
 

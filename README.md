@@ -7,7 +7,7 @@ packages from GitHub Packages.
 
 ## Status
 
-Active. Three packages publish from here: `schemas` 0.13.0,
+Active. Three packages publish from here: `schemas` 0.13.1,
 `browser-driver` 0.2.0 and `vale-rules` 0.2.0. They need Node 26 or later.
 
 ## Quick start
@@ -16,7 +16,7 @@ To use a package, point the `@mzt-tang-athena` scope at GitHub Packages
 with a `read:packages` token, then install it:
 
 ```sh
-npm install @mzt-tang-athena/schemas@^0.13.0
+npm install @mzt-tang-athena/schemas@^0.13.1
 ```
 
 The token and scope setup is in

@@ -133,3 +133,80 @@ Options we rejected:
   another order. A tombstone keyed by identity does not depend on it.
 - **Never apply a dropped change.** The device would differ from the
   server on that cell for good, with nothing left to show the user.
+
+## Amendment, 2026-12-26: a dropped push takes the server's value back
+
+A dropped push could blank its cell for good. `dropRejected` cleared
+the cell and its stamp, then cleared the cursor so the next pull would
+bring the server's value. A pull leaves out the caller's own node. When
+the server's value came from this device, no pull ever sent it, and the
+cell kept `null`.
+
+The device never kept the server's value for a cell it edited. It
+leaned on the feed to send it again. The fix keeps that value on the
+device.
+
+- **The `acked` table.** For each cell it holds the newest change the
+  server has acknowledged and the device has taken. A push ack writes
+  each accepted change. A pull writes each change the device takes,
+  including one older than the cell's local edit. A stamp only moves
+  forward, so a replayed reply changes nothing.
+- **A drop restores from `acked`.** When the cell still holds the
+  dropped change, it takes the `acked` change, value and stamp. With no
+  `acked` change, the cell clears as before. The cursor does not move,
+  so a drop costs no pull.
+- **An unsent edit stays in its cell.** A drop takes the newest of the
+  `acked` change and the edits still in the log. A retry writes its
+  edit back to the cell before it sends it. Without both, two parked
+  edits of one cell could end with the server on one and the device on
+  the other. A retry that the row now refuses stays parked, with the
+  new reason.
+- **The row's kept pull changes try again.** A restored row may now
+  pass a cell rule that refused a pulled change. The drop judges each
+  `rule` change of that row again, from `rejected` and from `dropped`.
+  One that passes lands and leaves its table. The full pull after a
+  drop used to do this. The 2026-12-25 promise that the cell still
+  follows the server rests on it. For this, `dropped` now keeps the
+  change and its reason, not only its key.
+- **A dropped pull change lands when its row allows it.** The user has
+  nothing left to press for it. The core judges it again on the drop,
+  and after each edit, pull and retry. A parked one still waits for the
+  user, except when a dropped push gives its row back.
+- **An unreadable old entry never blocks a drop.** A later schema may
+  refuse a change an older one kept. A kept pull change like that stays
+  where it is, and a parked one stays in the user's list. An `acked`
+  value like that goes back to its cell unread, since the server still
+  holds it.
+- **Migration v4 fills the table.** It seeds `acked` from the pushed
+  rows of the local log, the newest per cell. It clears the cursor once,
+  so the next full pull fills the rest. It adds `change` and `reason`
+  to `dropped`. A drop from 0.13.0 has neither, and that full pull
+  fills them in. The registry already holds schemas 0.13.0, which is
+  why this is a real migration and not a repair.
+- **Upgrade order.** This fix ships in schemas 0.13.1. The app adopts
+  it and ships a release to the phone. Only then does athena's tasks
+  server move to 0.13.1. Until athena names a refused change, no phone
+  parks a pushed one. The order in Consequences had athena move first.
+  This one replaces it.
+
+Options we rejected:
+
+- **A pull that includes the caller's own node after a drop.** It needs
+  a new pull field, so athena must upgrade with the app. Each drop
+  still costs a full pull.
+- **A pull from zero under a throwaway node id.** Each drop costs a
+  full pull, and the app builds its pull URL from the clock's node.
+- **Restore this device's value from the log and keep the cursor
+  clear.** It covers both writers, but each drop still costs a full
+  pull.
+
+Consequences:
+
+- A drop settles at once, offline too. The next pull only adds newer
+  changes.
+- `acked` holds a copy of each synced cell. The device stores about
+  twice the cell data.
+- A pulled change the device refuses never enters `acked`. A drop on
+  such a cell gives back the older value the device took. The same
+  drop then lands the refused change, when the row now passes its rule.
+- The first sync after the upgrade is a full pull.

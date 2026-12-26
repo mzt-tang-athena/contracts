@@ -2,8 +2,8 @@
 title: A dropped push keeps the server's value
 created: 2026-12-26
 priority: high
-assignee:
-pr:
+assignee: work-laptop
+pr: 50
 depends: []
 ---
 
@@ -81,9 +81,30 @@ one.
 
 ## Acceptance
 
-- [ ] After a drop of a pushed change, the cell takes the server's
+- [x] After a drop of a pushed change, the cell takes the server's
   value, whichever node wrote it.
-- [ ] A test runs the path above and fails before the fix.
-- [ ] The ADR amendment records the chosen fix.
+- [x] A test runs the path above and fails before the fix.
+- [x] The ADR amendment records the chosen fix.
 
 ## Outcome
+
+The device now keeps the server's value for each cell in a new
+`acked` table. A push ack and every pulled change the device takes
+fill it, stale pulls too. `dropRejected` restores the cell from it and
+no longer clears the cursor, so a drop costs no pull. It also tries
+the row's refused pull changes again. A dropped pull change lands as
+soon as its row allows it. A retry and a drop both keep an unsent edit
+in its cell. Migration v4
+seeds the table from pushed log rows and clears the cursor once.
+Schemas moves to 0.13.1. The ADR amendment records why the two pull
+options lost: each still costs a full pull per drop, and one needs a
+wire change.
+
+The ticket's test fails at main and passes with the fix. The ticket's
+own repro prints `2027-01-01` for both the server and the phone.
+`settle-convergence.test.ts` runs 300 seeded pairs of devices that
+drop and retry changes over lost replies. Two causes of divergence
+need no drop or retry, and have their own ticket:
+`20261226-a-pull-takes-what-the-server-holds`.
+athena's tasks server moves to 0.13.1 only after an app release with
+this fix reaches the phone.
