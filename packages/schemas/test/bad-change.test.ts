@@ -342,6 +342,8 @@ describe("a client whose push had a bad change", () => {
     writeCells(device.db, device.clock, "tasks", taskId, { title: "mine" });
     pull(athena, device.db, device.clock, base);
     device.db.run("DROP TABLE acked");
+    device.db.run("DROP TABLE dropped");
+    device.db.run("CREATE TABLE dropped(change_key TEXT PRIMARY KEY) WITHOUT ROWID");
     device.db.run("UPDATE meta SET v='3' WHERE k='schema_version'");
 
     migrate(device.db);
@@ -380,11 +382,43 @@ describe("a client whose push had a bad change", () => {
 
     dropRejected(device.db, fromPull!.id);
     dropRejected(device.db, mine!.id);
-    pull(athena, device.db, device.clock, base);
+    applyPull(device.db, device.clock, {
+      ...centralChangesSince(athena, 0, device.clock.node),
+      now: base,
+    });
 
     expect(parkedCells(device.db)).toEqual([["push", otherId, "kind"]]);
     expect(cell(device.db, taskId, "kind")).toBe("deeds");
   });
+
+  for (const [label, dropsThePull] of [
+    ["the user dropped", true],
+    ["still parked", false],
+  ] as const) {
+    it(`lands a pull change ${label} once a dropped push gives its row back`, () => {
+      const athena = central();
+      recordPush(
+        athena,
+        [
+          fromDesk(base - 5_000, otherId, "kind", "deeds"),
+          fromDesk(base - 4_000, otherId, "status", "active"),
+        ],
+        { now: () => base },
+      );
+      const device = phone();
+      writeCells(device.db, device.clock, "tasks", otherId, { kind: "tasks" });
+      pull(athena, device.db, device.clock, base);
+      push(athena, device.db, device.clock, base);
+      const [fromPull, mine] = rejectedChanges(device.db);
+
+      if (dropsThePull) dropRejected(device.db, fromPull!.id);
+      dropRejected(device.db, mine!.id);
+
+      expect(cell(device.db, otherId, "kind")).toBe("deeds");
+      expect(cell(device.db, otherId, "status")).toBe("active");
+      expect(rejectedChanges(device.db)).toEqual([]);
+    });
+  }
 
   for (const [label, rejection] of [
     ["no change", { reason: "rule", message: "refused" }],
@@ -428,6 +462,7 @@ describe("a client whose push had a bad change", () => {
   it("repairs a database that an earlier build of migration v3 left without the dropped table", () => {
     const { db, clock } = phone();
     db.run("DROP TABLE dropped");
+    db.run("UPDATE meta SET v='3' WHERE k='schema_version'");
     migrate(db);
     const status = fromDesk(base - 2_000, taskId, "status", "active");
 

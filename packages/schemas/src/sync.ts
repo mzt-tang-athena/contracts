@@ -117,6 +117,8 @@ const migrations: { version: number; statements: string[] }[] = [
         SELECT tbl,row,col,MAX(stamp),val,node FROM log WHERE pushed=1
         GROUP BY tbl,row,col`,
       `DELETE FROM meta WHERE k='cursor'`,
+      `ALTER TABLE dropped ADD COLUMN change TEXT`,
+      `ALTER TABLE dropped ADD COLUMN reason TEXT`,
     ],
   },
 ];
@@ -418,9 +420,16 @@ function judge(db: Db, raw: unknown, nowMs: number): Judgement {
   if (withinGuard(record.stamp, nowMs) === null) {
     return refuse("ahead", new StampAheadError(record.stamp, nowMs).message);
   }
+  const judged = judgeCell(db, record);
+  return judged.verdict === "reject" ? refuse(judged.reason, judged.message) : judged;
+}
+
+function judgeCell(db: Db, record: Change): Judgement {
   if (isStale(db, record)) return { verdict: "stale", change: record };
   const refused = ruleRefusal(db, record);
-  if (refused !== null) return refuse("rule", refused);
+  if (refused !== null) {
+    return { verdict: "reject", reason: "rule", message: refused, stamp: record.stamp };
+  }
   return { verdict: "apply", change: record };
 }
 
@@ -1028,15 +1037,20 @@ export function retryRejected(db: Db, clock: Clock, id: number): boolean {
 
 export function dropRejected(db: Db, id: number): void {
   db.transaction(() => {
-    const entry = db.get<{ source: RejectedSource; change: string }>(
-      "SELECT source, change FROM rejected WHERE id=?",
+    const entry = db.get<{ source: RejectedSource; change: string; reason: RejectReason }>(
+      "SELECT source, change, reason FROM rejected WHERE id=?",
       id,
     );
     if (entry === undefined) return;
     const raw: unknown = JSON.parse(entry.change);
     const record = change.safeParse(raw);
     if (entry.source === "pull") {
-      db.run("INSERT OR IGNORE INTO dropped(change_key) VALUES(?)", droppedKey(raw));
+      db.run(
+        "INSERT OR IGNORE INTO dropped(change_key,change,reason) VALUES(?,?,?)",
+        droppedKey(raw),
+        entry.change,
+        entry.reason,
+      );
     } else if (record.success) {
       const { table, row, column, stamp: dropped } = record.data;
       const held = db.get<{ stamp: string }>(
@@ -1045,7 +1059,10 @@ export function dropRejected(db: Db, id: number): void {
         row,
         column,
       );
-      if (held?.stamp === dropped) restoreAcked(db, table, row, column);
+      if (held?.stamp === dropped) {
+        restoreAcked(db, table, row, column);
+        landKeptPulls(db, row);
+      }
     }
     db.run("DELETE FROM rejected WHERE id=?", id);
   });
@@ -1064,4 +1081,38 @@ function restoreAcked(db: Db, table: ChangeTable, row: RowId, column: string): v
   }
   db.run("DELETE FROM clock WHERE tbl=? AND row=? AND col=?", table, row, column);
   db.run(`UPDATE ${table} SET ${column}=? WHERE id=?`, column === "deleted" ? 0 : null, row);
+}
+
+type KeptPull = { record: Change; settle: () => void };
+
+function landKeptPulls(db: Db, row: RowId): void {
+  const parked = db
+    .all<{ id: number; change: string }>(
+      "SELECT id, change FROM rejected WHERE source='pull' AND reason='rule'",
+    )
+    .map((entry) => ({
+      record: change.parse(JSON.parse(entry.change)),
+      settle: () => db.run("DELETE FROM rejected WHERE id=?", entry.id),
+    }));
+  const dropped = db
+    .all<{ change_key: string; change: string }>(
+      "SELECT change_key, change FROM dropped WHERE reason='rule'",
+    )
+    .map((entry) => ({
+      record: change.parse(JSON.parse(entry.change)),
+      settle: () => db.run("DELETE FROM dropped WHERE change_key=?", entry.change_key),
+    }));
+  const kept: KeptPull[] = [...parked, ...dropped].filter((entry) => entry.record.row === row);
+  const still = new Set(
+    takeEach(
+      kept.map((entry) => entry.record),
+      (raw) => {
+        const judged = judgeCell(db, raw as Change);
+        if (judged.verdict === "apply") writeCell(db, judged.change);
+        if (judged.verdict !== "reject") keepAcked(db, judged.change);
+        return judged;
+      },
+    ).rejected.map((rejection) => rejection.change),
+  );
+  for (const entry of kept) if (!still.has(entry.record)) entry.settle();
 }

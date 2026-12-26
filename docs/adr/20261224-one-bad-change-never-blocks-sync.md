@@ -155,10 +155,19 @@ device.
   dropped change, it takes the `acked` change, value and stamp. With no
   `acked` change, the cell clears as before. The cursor stays where it
   is, so a drop costs no pull.
+- **The row's kept pull changes try again.** A restored row may now
+  pass a cell rule that refused a pulled change. The drop judges each
+  `rule` change of that row again, from `rejected` and from `dropped`.
+  One that passes lands and leaves its table. The full pull after a
+  drop used to do this, and the 2026-12-25 promise that the cell still
+  follows the server rests on it. So `dropped` now keeps the change and
+  its reason, not only its key.
 - **Migration v4 fills the table.** It seeds `acked` from the pushed
   rows of the local log, the newest per cell. It clears the cursor once,
-  so the next full pull fills the rest. Schemas 0.13.0 is published, so
-  this is a real migration and not a repair.
+  so the next full pull fills the rest. It adds `change` and `reason`
+  to `dropped`. A drop from 0.13.0 has neither, so only that full pull
+  can land it. Schemas 0.13.0 is published, so this is a real migration
+  and not a repair.
 - **Upgrade order.** This fix ships in schemas 0.13.1. The app adopts
   it and ships a release to the phone. Only then does athena's tasks
   server move to 0.13.1. Until athena names a refused change, no phone
@@ -182,7 +191,7 @@ Consequences:
   changes.
 - `acked` holds a copy of each synced cell. The device stores about
   twice the cell data.
-- A pulled change the device parks never enters `acked`. A drop on such
-  a cell gives back the older value the device took, until the user
-  settles the parked pull change.
+- A pulled change the device refuses never enters `acked`. A drop on
+  such a cell gives back the older value the device took. The same
+  drop then lands the refused change, when the row now passes its rule.
 - The first sync after the upgrade is a full pull.
