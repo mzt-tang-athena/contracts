@@ -482,6 +482,7 @@ function writeCellsIn(
       clock.node,
     );
   }
+  landPulls(db, droppedPulls(db));
 }
 
 /** Write cells in one transaction, giving each cell its own stamp. */
@@ -886,6 +887,7 @@ export function applyPull(
         rejected.push(rejection);
       }
     }
+    landPulls(db, droppedPulls(db));
     db.run(
       "INSERT INTO meta(k,v) VALUES('cursor',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
       String(parsed.seq),
@@ -1048,6 +1050,7 @@ export function retryRejected(db: Db, clock: Clock, id: number): boolean {
       return false;
     }
     db.run("DELETE FROM rejected WHERE id=?", id);
+    landPulls(db, droppedPulls(db));
     return true;
   });
 }
@@ -1080,6 +1083,7 @@ export function dropRejected(db: Db, id: number): void {
     const record = change.safeParse(raw);
     if (entry.source === "pull") {
       keepDropped(db, { change: raw, reason: entry.reason });
+      landPulls(db, droppedPulls(db));
     } else if (record.success) {
       const { table, row, column, stamp: dropped } = record.data;
       const held = db.get<{ stamp: string }>(
@@ -1090,7 +1094,7 @@ export function dropRejected(db: Db, id: number): void {
       );
       if (held?.stamp === dropped) {
         restoreCell(db, table, row, column);
-        landKeptPulls(db, row);
+        landPulls(db, [...parkedPulls(db, row), ...droppedPulls(db)]);
       }
     }
     db.run("DELETE FROM rejected WHERE id=?", id);
@@ -1118,18 +1122,22 @@ function restoreCell(db: Db, table: ChangeTable, row: RowId, column: string): vo
   db.run(`UPDATE ${table} SET ${column}=? WHERE id=?`, column === "deleted" ? 0 : null, row);
 }
 
-type KeptPull = { raw: { row?: unknown }; settle: () => void };
+type KeptPull = { raw: unknown; settle: () => void };
 
-function landKeptPulls(db: Db, row: RowId): void {
-  const parked = db
+function parkedPulls(db: Db, row: RowId): KeptPull[] {
+  return db
     .all<{ id: number; change: string }>(
       "SELECT id, change FROM rejected WHERE source='pull' AND reason='rule'",
     )
     .map((entry) => ({
       raw: JSON.parse(entry.change),
       settle: () => db.run("DELETE FROM rejected WHERE id=?", entry.id),
-    }));
-  const dropped = db
+    }))
+    .filter((entry) => entry.raw.row === row);
+}
+
+function droppedPulls(db: Db): KeptPull[] {
+  return db
     .all<{ change_key: string; change: string }>(
       "SELECT change_key, change FROM dropped WHERE reason='rule'",
     )
@@ -1137,7 +1145,9 @@ function landKeptPulls(db: Db, row: RowId): void {
       raw: JSON.parse(entry.change),
       settle: () => db.run("DELETE FROM dropped WHERE change_key=?", entry.change_key),
     }));
-  const kept: KeptPull[] = [...parked, ...dropped].filter((entry) => entry.raw.row === row);
+}
+
+function landPulls(db: Db, kept: readonly KeptPull[]): void {
   const still = new Set(
     takeEach(
       kept.map((entry) => entry.raw),
