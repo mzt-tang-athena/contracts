@@ -1,14 +1,14 @@
 include template.mk
 
 .PHONY: lint lint-docs ci deps test typecheck build check-package ensure-vale sync-styles \
-	test-vale-rules hooks
+	test-vale-rules hooks test-worktree-setup
 
 lint: sync-styles lint-docs
 
 lint-docs:
 	vale $(DOCS_MD) packages/browser-driver/README.md packages/vale-rules/README.md
 
-ci: check-secrets check-records check-doc-layout test-check-doc-layout deps test typecheck \
+ci: check-secrets check-records check-doc-layout test-check-doc-layout test-worktree-setup deps test typecheck \
 	build check-package ensure-vale sync-packages sync-styles test-vale-rules lint-docs
 
 deps:
@@ -39,3 +39,6 @@ test-vale-rules:
 hooks:
 	@git config --local core.hooksPath hooks
 	@echo "hooks: core.hooksPath set to hooks"
+
+test-worktree-setup:
+	@bash scripts/test-worktree-setup.sh
